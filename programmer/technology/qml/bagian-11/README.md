@@ -4500,6 +4500,1037 @@ cmake -S . -B build && cmake --build build && ./build/applabmodel
 
 **Modul 10.5 selesai.** Berikutnya, **Modul 10.6 (API Native dan Integrasi Sistem)**
 
+---
+
+# Audit Singkat Modul 10.7
+
+**Terverifikasi benar**
+- Jebakan "mewarisi `QThread` lalu menaruh slot di dalamnya" tepat. Sebuah objek `QThread` hidup di thread lama yang membuatnya, bukan di thread baru yang menjalankan `run()`. Semua slot antrean dan method yang dipanggil lewat `invokeMethod` akan dieksekusi di thread lama. Untuk menjalankan slot di thread baru, pakai pendekatan objek pekerja, dan jangan menaruh slot baru di subkelas `QThread`.
+- Alur "pekerjaan berat di dapur belakang, hasil diantar lewat pesan" tepat. Menyambungkan sinyal dan slot lintas thread aman berkat mekanisme koneksi antrean (*queued connections*).
+- Kode contoh `QtConcurrent::run` + `QFutureWatcher` valid, dan `deleteLater()` pada *watcher* benar.
+
+**Perlu penajaman atau penambahan**
+1. **"Objek QML dan GUI hidup di thread utama" perlu dirinci.**
+   - Thread utama adalah thread tempat `QCoreApplication` dibuat. Ia memproses event GUI dan tempat objek grafis (`QWindow`, `QWidget`) dibuat. `QThread::isMainThread()` (sejak 6.8) dan `isCurrentThread()` berguna untuk asersi.
+   - Data nilai tidak sama dengan objek GUI. Kelas yang berbagi data secara implisit seperti `QImage` dan `QString` aman disalin lintas thread dan sepenuhnya *reentrant*, tetapi penghitungan referensi atomik tidak menjamin keamanan thread. Kunci tetap perlu bila satu instans dipakai bersama.
+   - `QPainter` boleh dipakai di thread untuk melukis ke `QImage`, `QPicture`, dan (di sebagian besar platform) `QPixmap`, tetapi melukis ke `QWidget` tidak didukung.
+   - Banyak thread boleh melukis bersamaan, tetapi hanya satu thread pada satu *paint device*.
+2. **`QFuture` punya batasan yang perlu diketahui.**
+   - Future yang dikembalikan `QtConcurrent::run()` tidak dapat dibatalkan.
+   - Sebuah future hanya boleh punya satu *continuation*.
+   - Destruktor `QFuture` tidak menunggu dan tidak membatalkan komputasi.
+   - `QFuture` memakai algoritma *work-stealing*, sehingga komputasi bisa dijalankan langsung di thread yang meminta hasilnya.
+3. **API Qt 6 yang lebih modern belum ada.**
+   - `then()` punya bentuk dengan objek konteks (sejak 6.1), dengan `QThreadPool*`, dan dengan kebijakan peluncuran `QtFuture::Launch`.
+   - Secara bawaan, continuation `.then()` dijalankan di thread yang sama dengan future induknya.
+   - `onCanceled()` dan `onFailed()` melengkapi rantai penanganan, dan hasilnya meneruskan ke `then()` berikutnya.
+   - `QPromise` adalah pasangan "pengatur" `QFuture`.
+   - Semua metode `QtConcurrent` kini bisa memakai *thread pool* kustom.
+   - `QtFuture::connect()` mengubah sinyal menjadi `QFuture`.
+4. **Siklus hidup `QThread`.**
+   - Menghapus `QThread` yang masih berjalan menyebabkan program crash. Tunggu sinyal `finished()` sebelum menghapus.
+   - `terminate()` berbahaya dan dilarang dalam praktik.
+   - `requestInterruption()` bersifat saran, dan kode yang berjalan di thread yang memutuskan bereaksi atau tidak.
+   - `wait()` dan fungsi `sleep()` umumnya tak perlu pada kerangka yang digerakkan event.
+   - Di Linux, prioritas thread diabaikan pada sistem yang tak mendukungnya.
+5. **`WorkerScript` (10.7.6).** Kurikulum menyebutnya tanpa batasan. Lihat 10.7.6.
+6. **Kesalahan umum perlu ditambah:** pembatalan kooperatif, pematian bersih, batas sumber daya (antrean tak terbatas), serta alat deteksi (*ThreadSanitizer*).
+7. **Prinsip pemilihan alat.** Kurikulum benar menyebut `QtConcurrent`, `QThread`, `QThreadPool`. Tambahan penting: **tak semua pekerjaan butuh thread**. Kerja I/O (jaringan, proses, D-Bus) sudah asinkron lewat sinyal (10.6). Thread untuk CPU berat atau API yang memblokir.
+
+## Daftar isi Modul 10.7 (pembaruan, salin ke README)
+
+| No | Sub-topik |
+| --- | --- |
+| 10.7.1 | Thread utama dan aturan UI (*thread affinity*, kelas GUI, data nilai) |
+| 10.7.2 | `QtConcurrent::run`, `QFuture`, `QFutureWatcher` (+ `then`, `onFailed`, `QPromise`) |
+| 10.7.3 | `QThread` dan *worker object* (`moveToThread`, siklus hidup) |
+| 10.7.4 | `QThreadPool` dan `QRunnable` (+ batas) |
+| 10.7.5 | Signal lintas thread (jenis koneksi, tipe argumen, mengirim data) |
+| 10.7.6 | `WorkerScript` (batasan dan `ListModel.sync()`) |
+| 10.7.7 | *Race condition* dan penguncian dasar (`QMutex`, atomik, ThreadSanitizer) |
+| 10.7.8 | Pembatalan, pematian, dan batas sumber daya `[TAMBAHAN]` |
+| 10.7.9 | Thread dan Qt Quick: *render thread*, animator, hasil ke model `[TAMBAHAN]` |
+| 10.7.10 | Lab terpadu: `Pekerja` + lab balapan data `[TAMBAHAN]` |
+
+---
+
+# Modul 10.7 — Threading dan Konkurensi
+
+## Deskripsi dan peran dalam kurikulum
+
+Antarmuka yang membeku adalah antarmuka yang rusak. Modul ini mengajarkan cara menjalankan pekerjaan berat tanpa membekukan UI, dan **aturan thread yang tak boleh dilanggar**. Ini menyatukan seluruh Fase 10: properti dan sinyal (10.2), objek terdaftar (10.3), batas C++/QML (10.4), model (10.5), dan jembatan sistem (10.6).
+
+Bagi pola pikir keamanan Anda, konkurensi adalah wilayah di mana kesalahan kecil menjadi kerentanan serius: balapan data merusak memori, *deadlock* menjadi serangan penolakan layanan, dan antrean tak terbatas menghabiskan sumber daya.
+
+## Konsep kunci dan filosofi
+
+**Analogi.** Thread UI adalah pelayan tunggal di ruang makan. Pekerjaan berat dikirim ke dapur belakang (thread lain). Dapur tidak boleh keluar menata meja sendiri. Hasilnya diantar lewat pesan (signal).
+
+```
+ Thread UI (utama)                    Thread kerja
+ +------------------+   perintah     +--------------------+
+ | QML, model,      | -------------> | hitung / baca /    |
+ | objek GUI        |   (sinyal)     | proses berat       |
+ |                  | <------------- | (tak menyentuh UI) |
+ | memperbarui UI   |    hasil       +--------------------+
+ +------------------+   (queued)
+```
+
+**Konkurensi bukan paralelisme.** Asinkron tak selalu berarti thread tambahan:
+
+```
+Perlu pekerjaan di luar UI?
+ |-- I/O (jaringan, proses, D-Bus, berkas)?     -> API asinkron Qt + sinyal, TANPA thread (10.6)
+ |-- CPU berat, satu hasil?                      -> QtConcurrent::run + then(konteks)
+ |-- Perlu progres atau batal?                   -> flag atomik atau QPromise
+ |-- Layanan berumur panjang dengan keadaan?     -> worker object + QThread
+ |-- Banyak tugas kecil paralel?                 -> QThreadPool (dibatasi)
+ '-- Hanya JavaScript murni (+ ListModel)?       -> WorkerScript
+```
+
+**Tiga aturan emas**
+1. **Objek di thread tempat ia hidup.** Jangan menyentuh objek `QObject` atau QML dari thread lain.
+2. **Kirim pesan, jangan bagikan keadaan.** Komunikasi lewat sinyal (queued) dengan nilai tak berubah.
+3. **Batasi dan bersihkan.** Setiap thread dan tugas punya awal, akhir, batas, dan pemilik.
+
+**Pondasi sintaks**
+- Lambda sebagai tugas: `[] { ... }` (10.1.4).
+- `Qt::QueuedConnection` (10.2.6) dan `QMetaObject::invokeMethod(konteks, fungsi, Qt::QueuedConnection)`.
+- `std::atomic`, `QMutex`: primitif sinkronisasi.
+
+## 10.7.1 Thread utama dan aturan UI
+
+> *Tahu di mana sebuah objek tinggal adalah separuh dari konkurensi yang benar.*
+
+**Konsep.** Setiap `QObject` punya *thread affinity*: thread tempat ia "tinggal" (umumnya tempat ia dibuat). Slotnya dipanggil di thread itu, dan *event loop*-nya diurus thread itu.
+
+**Aturan**
+
+| Hal | Aturan |
+| --- | --- |
+| Objek GUI (`QWindow`, `QWidget`, `QQuickItem`) | Hanya di thread utama |
+| Mesin QML dan objek QML | Hanya di thread tempat engine hidup (utama) |
+| Model data untuk view (10.5) | Hanya diubah di thread pemiliknya |
+| Data nilai (`QString`, `QList`, `QImage`) | Aman disalin lintas thread, tetapi bukan jaminan keamanan thread |
+| Objek bersama yang bisa diubah | Perlu penguncian, atau hindari berbagi |
+
+- `QThread::isMainThread()` (≥ 6.8): memberi tahu apakah thread yang sedang berjalan adalah thread utama. Cocok untuk `Q_ASSERT` di fungsi yang hanya boleh dipanggil dari UI.
+- **Data nilai dan implicit sharing.** Kelas berbagi-implisit aman disalin lintas thread dan *reentrant*, sehingga mengirim `QString`, `QList`, atau `QImage` lewat sinyal antar-thread aman. Namun penghitungan referensi atomik tidak menjamin keamanan thread; kunci tetap diperlukan bila satu instans dipakai bersama. Qt menganjurkan sinyal dan slot untuk mengirim data antar thread, karena bisa dilakukan tanpa penguncian eksplisit.
+
+**Mengapa dilarang menyentuh QML dari thread lain.** Binding dievaluasi di thread UI. Menulis properti dari thread lain berlomba dengan evaluasi itu. Sinyal berpindah thread. Struktur *scene graph* internal berubah tanpa sinkronisasi. Akibatnya: data rusak, *crash* yang tak dapat diproduksi ulang, atau perilaku tak terdefinisi.
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Menulis properti QML/`QQuickItem` dari thread kerja | Balapan, *crash* acak | Kirim hasil lewat sinyal/`invokeMethod` ke thread UI |
+| Memanggil slot objek lain langsung lintas thread | Slot jalan di thread pemanggil | Sambung lewat sinyal (queued) |
+| Mengira `QString` bersama otomatis aman untuk ditulis dari dua thread | Balapan | Salin dulu, kerjakan salinan sendiri, atau kunci |
+| Melukis ke `QWidget` di thread | Tak didukung | Lukis ke `QImage`, kirim hasilnya |
+
+## 10.7.2 `QtConcurrent::run`, `QFuture`, `QFutureWatcher`
+
+> *Satu panggilan untuk memulai, satu sinyal untuk menerima.*
+
+**Konsep.** `QtConcurrent::run` menjalankan sebuah fungsi di *thread pool* global dan mengembalikan `QFuture<T>`, yaitu "janji" bahwa hasilnya akan ada nanti. Tautkan modul `Concurrent`:
+
+```cmake
+find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent)
+target_link_libraries(app PRIVATE Qt6::Quick Qt6::Concurrent)
+```
+
+**Versi kurikulum (watcher)**
+
+```cpp
+#include <QtConcurrent>
+#include <QFutureWatcher>
+
+void Backend::hitungBerat()
+{
+    auto *watcher = new QFutureWatcher<int>(this);
+    connect(watcher, &QFutureWatcher<int>::finished, this, [this, watcher] {
+        setHasil(watcher->result());          // kembali ke thread utama lewat watcher
+        watcher->deleteLater();
+    });
+    watcher->setFuture(QtConcurrent::run([] {
+        int s = 0;
+        for (int i = 0; i < 100000000; ++i) s += i % 7;
+        return s;
+    }));
+}
+```
+
+**Bedah kode**
+- `QFutureWatcher<int>` hidup di thread UI (dibuat di sana), sehingga sinyalnya `finished` dipancarkan dan diterima di thread UI.
+- `QtConcurrent::run([]{ ... })` menjalankan lambda di thread kolam. Lambda **tak menangkap `this`**, jadi tak menyentuh objek UI.
+- `watcher->setFuture(...)` menghubungkan future ke watcher. `watcher->result()` membaca hasilnya setelah `finished`.
+- `deleteLater()` melepas watcher (10.1.8).
+
+**Versi Qt 6: `then()` dengan objek konteks**
+
+```cpp
+void Backend::hitungBerat()
+{
+    if (m_sibuk) return;                       // jangan jalankan bertumpuk
+    setSibuk(true);
+
+    QtConcurrent::run([] {
+        int s = 0;
+        for (int i = 0; i < 100'000'000; ++i) s += i % 7;
+        return s;
+    }).then(this, [this](int hasil) {          // berjalan di thread milik 'this' (utama)
+        setHasil(hasil);
+        setSibuk(false);
+    }).onFailed(this, [this] {
+        setSibuk(false);
+        emit galat(QStringLiteral("perhitungan gagal"));
+    });
+}
+```
+
+**Bedah kode**
+- `.then(this, fn)`: bentuk dengan objek konteks tersedia sejak 6.1. Fungsi `fn` dijalankan di thread milik objek konteks (di sini thread UI), dan bila konteks dihancurkan lebih dulu, continuation tak dijalankan (dari pengetahuan umum saya).
+- `.onFailed(this, fn)`: menangani kegagalan (pengecualian) dan hasilnya meneruskan rantai ke `then()` berikutnya. Penanganan kegagalan di rantai dibahas pada dokumentasi `QFuture`.
+- `if (m_sibuk) return;` mencegah banyak tugas bertumpuk akibat klik berulang.
+- Tak ada `QFutureWatcher` dan `connect` manual: kode lebih pendek.
+
+**Fakta penting `QFuture`**
+- Secara bawaan, continuation dijalankan di thread yang sama dengan future induknya. Karena itu beri konteks `this` bila Anda ingin lanjutannya jalan di thread UI.
+- Sebuah future hanya boleh punya satu continuation; memanggil `then` dua kali pada future yang sama menimpa yang pertama.
+- Future dari `QtConcurrent::run()` tidak dapat dibatalkan. Untuk pembatalan, gunakan flag atomik (10.7.8) atau `QPromise`.
+- Menghancurkan `QFuture` tidak menunggu dan tidak membatalkan komputasi, jadi tugas tetap berjalan bila Anda tak menunggunya.
+
+**`QPromise`: progres dan pembatalan dari dalam tugas**
+
+```cpp
+QFuture<int> hitungDenganProgres(int n)
+{
+    return QtConcurrent::run([n](QPromise<int> &promise) {
+        promise.setProgressRange(0, n);
+        int s = 0;
+        for (int i = 0; i < n; ++i) {
+            if (promise.isCanceled()) return;               // pembatalan kooperatif
+            s += i % 7;
+            if (i % 100000 == 0) promise.setProgressValue(i);
+        }
+        promise.addResult(s);
+    });
+}
+```
+
+`QPromise` adalah pasangan "pengatur" dari `QFuture`: ia dipakai untuk menetapkan nilai, progres, dan pengecualian komputasi asinkron. Bahwa `QtConcurrent::run` menerima `QPromise<T> &` sebagai parameter pertama berasal dari pengetahuan umum saya (Qt 6). Periksa dokumentasi `QtConcurrent::run` sebelum mengandalkannya.
+
+**Kebijakan peluncuran dan pool kustom**
+
+```cpp
+QThreadPool pool;
+pool.setMaxThreadCount(2);
+auto f = QtConcurrent::run(&pool, [] { /* ... */ });          // pool kustom
+auto g = someFuture.then(QtFuture::Launch::Async, [](auto) { /* ... */ });
+```
+
+Semua metode `QtConcurrent` kini bisa dijalankan di *thread pool* kustom, tidak lagi hanya pool global, sehingga satu jenis tugas tak menghabiskan seluruh kolam bersama.
+
+**Menggabungkan sinyal dengan future.** `QtFuture::connect()` mengubah sinyal menjadi `QFuture` yang terpenuhi saat sinyal dipancarkan, sehingga Anda dapat memakai `then()` pada sinyal.
+
+**Opsi lain**
+- **`QtConcurrent::mapped/filtered/mappedReduced`:** paralelisme data atas kontainer.
+- **`std::async`/`std::thread`:** tersedia, tetapi tak terintegrasi dengan event loop Qt. Utamakan alat Qt.
+- **`QThread::create(fn)`:** untuk satu fungsi dengan kendali thread penuh (10.7.3).
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Lambda tugas menangkap `this` dan menyentuh UI | Balapan | Tangkap salinan data, kirim hasil lewat `then(this, ...)` |
+| Lupa `then(this, ...)` (tanpa konteks) | Lanjutan jalan di thread kerja | Beri objek konteks |
+| Mengharapkan `run()` bisa dibatalkan | Tugas terus jalan | Flag atomik / `QPromise` |
+| Klik berulang menumpuk tugas | Sumber daya habis | Guard `m_sibuk` |
+| `QFuture` dibuang tanpa menunggu saat objek dihancurkan | Tugas mengakses anggota yang sudah mati | `waitForFinished()` di destruktor |
+| Dua `then()` pada future yang sama | Yang pertama tertimpa | Satu rantai |
+
+## 10.7.3 `QThread` dan *worker object*
+
+> *Thread yang dikelola dengan baik adalah thread yang tahu cara berhenti.*
+
+**Konsep.** Untuk pekerjaan berumur panjang yang punya keadaan, buat objek pekerja (`QObject`), pindahkan ke thread, lalu berkomunikasi lewat sinyal. `QThread` mengelola satu thread kendali. Secara bawaan, `run()` memulai event loop lewat `exec()`, sehingga Anda memindahkan objek pekerja ke thread dengan `QObject::moveToThread()`.
+
+```cpp
+class Penghitung : public QObject                     // objek pekerja
+{
+    Q_OBJECT
+public slots:
+    void hitung(int iterasi)
+    {
+        qint64 jumlah = 0;
+        for (int i = 0; i < iterasi; ++i) {
+            if ((i & 0xFFFFF) == 0 && QThread::currentThread()->isInterruptionRequested()) {
+                emit dibatalkan();
+                return;
+            }
+            jumlah += i % 7;
+        }
+        emit selesai(jumlah);
+    }
+
+signals:
+    void selesai(qint64 nilai);
+    void dibatalkan();
+};
+
+class Pengendali : public QObject                     // hidup di thread UI
+{
+    Q_OBJECT
+public:
+    explicit Pengendali(QObject *parent = nullptr) : QObject(parent)
+    {
+        m_thread.setObjectName(QStringLiteral("pekerja-hitung"));
+        auto *w = new Penghitung;                      // tanpa induk agar bisa dipindah
+        w->moveToThread(&m_thread);
+        connect(&m_thread, &QThread::finished, w, &QObject::deleteLater);
+        connect(this, &Pengendali::minta, w, &Penghitung::hitung);
+        connect(w, &Penghitung::selesai, this, &Pengendali::hasil);
+        m_thread.start();
+    }
+    ~Pengendali() override
+    {
+        m_thread.requestInterruption();                // minta berhenti dengan sopan
+        m_thread.quit();                               // keluarkan event loop thread
+        m_thread.wait();                               // tunggu sebelum m_thread dihancurkan
+    }
+
+    Q_INVOKABLE void mulai(int n) { emit minta(n); }
+
+signals:
+    void minta(int iterasi);
+    void hasil(qint64 nilai);
+
+private:
+    QThread m_thread;
+};
+```
+
+**Bedah kode**
+- `Penghitung` adalah objek biasa yang tak tahu apa-apa soal thread. Slot `hitung` dijalankan di thread tempat objek itu hidup.
+- `w->moveToThread(&m_thread)` memindahkan objek ke thread baru. Objek tak boleh punya induk saat dipindah (dari pengetahuan umum saya).
+- `connect(&m_thread, &QThread::finished, w, &QObject::deleteLater)`: menyambungkan `finished()` ke `deleteLater()` agar objek di thread itu dibebaskan saat thread selesai.
+- `connect(this, &Pengendali::minta, w, &Penghitung::hitung)`: karena `w` hidup di thread lain, sambungan ini otomatis antrean. `hitung` berjalan di thread kerja.
+- `connect(w, &Penghitung::selesai, this, &Pengendali::hasil)`: hasil kembali ke thread UI lewat antrean.
+- `isInterruptionRequested()`: mengembalikan true bila tugas yang berjalan di thread itu harus dihentikan, dan hanya boleh dipanggil dari dalam thread itu sendiri. Mengabaikannya aman, tetapi dianjurkan diperiksa berkala pada tugas panjang tanpa terlalu sering.
+- Destruktor: `requestInterruption()`, `quit()`, `wait()`. Itu urutan pematian yang benar (10.7.8). Contoh dokumentasi memakai `quit()` lalu `wait()` di destruktor pengendali.
+- `setObjectName` memberi nama thread. Di Linux, nama itu terlihat di keluaran `ps -L`.
+
+**Bahaya pemanggilan langsung.** Method yang dipanggil langsung pada objek `QThread` dieksekusi di thread pemanggil, berbeda dengan slot antrean atau method yang dipanggil lewat `invokeMethod`. Hal yang sama berlaku pada objek pekerja: `w->hitung(5)` dari thread UI menjalankan `hitung` di thread UI. Selalu panggil lewat sinyal.
+
+**Subkelas `QThread` + `run()`** (alternatif)
+
+```cpp
+class ThreadKerja : public QThread
+{
+    Q_OBJECT
+protected:
+    void run() override
+    {
+        // ... pekerjaan berat di thread baru ...
+        emit selesai(42);
+    }
+signals:
+    void selesai(int);
+};
+```
+
+Thread akan keluar setelah `run()` kembali, dan tak ada event loop kecuali Anda memanggil `exec()`. Konstruktor berjalan di thread lama sedangkan `run()` di thread baru; bila satu variabel anggota diakses dari keduanya, berarti diakses dari dua thread berbeda dan Anda harus memastikannya aman. Cocok untuk satu tugas tanpa slot; untuk slot, pakai objek pekerja.
+
+**Opsi lain**
+- **`QThread::create(fn)`**: membuat `QThread` yang menjalankan fungsi, tidak dimulai otomatis; pemanggil memiliki thread-nya. Sejak Qt 6.3 boleh menghapusnya saat masih berjalan: Qt meminta interupsi, meminta event loop keluar, lalu memblokir sampai selesai.
+- **Satu thread kerja permanen** untuk semua tugas layanan (bukan thread per tugas).
+- **`QtConcurrent`** (10.7.2) bila cukup satu hasil.
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Slot di subkelas `QThread` | Slot jalan di thread lama | Objek pekerja + `moveToThread` |
+| Memanggil slot pekerja langsung | Jalan di thread pemanggil | Lewat sinyal |
+| Objek ber-induk dipindahkan | `moveToThread` gagal | Buat tanpa induk |
+| Menghapus `QThread` yang masih jalan | *Crash* | `quit()`, `wait()` dulu |
+| `terminate()` | Mutex terkunci, data setengah ubah | Jangan; pembatalan kooperatif |
+| Objek pekerja tak dibersihkan | Kebocoran | `finished` → `deleteLater` |
+| Tugas panjang di slot tanpa cek interupsi | `quit()` menunggu lama | `isInterruptionRequested()` berkala |
+
+## 10.7.4 `QThreadPool` dan `QRunnable`
+
+> *Banyak tugas kecil lebih baik berbagi sedikit thread daripada setiap tugas membawa thread sendiri.*
+
+**Konsep.** `QThreadPool` memelihara sekumpulan thread yang dipakai ulang, sehingga tak membuat dan menghancurkan thread per tugas. `QtConcurrent` memakainya di balik layar (pool global).
+
+```cpp
+#include <QThreadPool>
+#include <QThread>
+
+auto *pool = new QThreadPool(this);
+pool->setMaxThreadCount(qMax(1, QThread::idealThreadCount() - 1));     // sisakan satu inti untuk UI
+
+pool->start([n] { /* tugas lambda */ });                               // functor (Qt ≥ 5.15)
+
+class Tugas : public QRunnable
+{
+public:
+    void run() override { /* pekerjaan */ }
+};
+pool->start(new Tugas);                                                // dihapus otomatis setelah selesai
+```
+
+**Bedah kode**
+- `QThread::idealThreadCount()`: jumlah ideal thread paralel (prosesor logis yang tersedia), dan nilainya bisa berubah antar thread dan seiring waktu.
+- `setMaxThreadCount` membatasi paralelisme. Ini penting: tanpa batas, banyak tugas CPU berat saling berebut dan UI tersendat.
+- `pool->start(lambda)` menyerahkan tugas. `QRunnable` menyediakan kelas dasar bila Anda butuh objek tugas.
+- **Menghindari antrean tak terbatas.** `QThreadPool::tryStart(fn)` mengembalikan false bila tak ada thread bebas (tidak diantrekan), cocok untuk *backpressure* (dari pengetahuan umum saya; periksa dokumentasi).
+
+**Pematian**
+
+```cpp
+pool->clear();                       // buang tugas yang belum mulai
+pool->waitForDone(5000);             // tunggu paling lama 5 detik
+```
+
+**Opsi lain.** `QThreadPool::globalInstance()` untuk tugas umum, pool khusus untuk tugas berbeda sifat (I/O vs CPU).
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Pool global dipakai semua | Satu jenis tugas memonopoli | Pool kustom per jenis |
+| Tanpa batas thread/antrean | Sumber daya habis, UI tersendat | `setMaxThreadCount`, `tryStart`, batasi jumlah tugas |
+| Tugas memblokir lama di pool | Thread habis | Pool terpisah untuk tugas memblokir |
+| Tak menunggu saat keluar | Tugas mengakses objek yang mati | `waitForDone` dengan batas waktu |
+
+## 10.7.5 Signal lintas thread
+
+> *Pesan yang tepat tak butuh kunci.*
+
+**Konsep.** Dari 10.2.6: jenis koneksi `Auto` menjadi *direct* bila pemancar dan penerima di thread yang sama, dan *queued* bila beda. Boleh menyambungkan slot pekerja ke sinyal dari objek mana pun di thread mana pun; aman berkat koneksi antrean.
+
+```
+ emit dari thread kerja
+   |  (AutoConnection memeriksa saat emit: beda thread?)
+   v
+ event diantrekan -> event loop thread penerima -> slot dipanggil di thread PENERIMA
+```
+
+**Aturan praktis**
+- **Kirim nilai, bukan pointer ke data yang bisa diubah.** Data nilai (`QString`, `QList`, struct) disalin atau dibagi secara aman. Pointer ke objek bersama menimbulkan balapan.
+- **Penerima butuh event loop.** Thread utama punya; `QThread` bawaan menjalankan `exec()` (10.7.3). Thread dengan `run()` tanpa `exec()` tidak menerima koneksi antrean.
+- **Tipe argumen kustom** perlu dikenal sistem meta-tipe untuk koneksi antrean (`Q_DECLARE_METATYPE`/`qRegisterMetaType`; Qt 6 sering mendaftarkan otomatis untuk gaya pointer-fungsi, dari pengetahuan umum saya).
+- **Hindari `BlockingQueuedConnection`.** Memblokir pemancar dan bisa *deadlock* bila satu thread.
+- **Kecilkan banjir sinyal.** Pancarkan progres hanya bila berubah. Jutaan sinyal per detik membanjiri event loop UI (lihat `setKemajuan` di lab).
+
+**Pola "kembali ke thread UI" dari thread kerja (tanpa sinyal khusus)**
+
+```cpp
+QMetaObject::invokeMethod(this, [this, persen] { setKemajuan(persen / 100.0); },
+                          Qt::QueuedConnection);                // 'this' = konteks di thread UI
+```
+
+Objek konteks `this` menentukan thread tempat lambda dijalankan. Bila objek itu dihancurkan lebih dulu, lambda tak dijalankan (dari pengetahuan umum saya).
+
+**Mengirim hasil besar ke model.** Kumpulkan hasil di thread kerja menjadi `QList<Item>`, kirim lewat satu sinyal (queued), lalu di thread UI terapkan dengan **satu** `beginInsertRows`/`endInsertRows` (10.5.6). Jangan memanggil API model dari thread kerja (`QAbstractItemModel` tidak thread-safe; API-nya hanya boleh dipanggil dari thread tempat model hidup).
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Mengirim pointer ke data yang bisa diubah | Balapan | Kirim nilai/salinan |
+| Penerima tanpa event loop | Sinyal tak pernah sampai | `exec()`, atau pakai `QThread` bawaan |
+| `BlockingQueuedConnection` | *Deadlock* | Antrean biasa |
+| Progres dipancarkan di setiap iterasi | UI tersendat | Gabungkan, pancarkan saat berubah |
+| Tipe argumen kustom tak terdaftar | Sinyal tak terkirim (peringatan) | Daftarkan tipenya |
+| Memanggil API model dari thread kerja | *Crash* | Sinyal ke thread UI |
+
+## 10.7.6 `WorkerScript`
+
+> *JavaScript murni di thread lain, dengan pagar yang ketat.*
+
+**Konsep.** `WorkerScript` (`import QtQml.WorkerScript`) memungkinkan thread di aplikasi Qt Quick. Cocok untuk perhitungan JS yang berat tanpa menyentuh C++.
+
+```qml
+import QtQuick
+import QtQml.WorkerScript
+
+Item {
+    Text { id: hasil; text: 'Klik' }
+
+    WorkerScript {
+        id: pekerja
+        source: 'hitung.mjs'
+        onMessage: (pesan) => hasil.text = pesan.balasan
+    }
+
+    TapHandler { onTapped: pekerja.sendMessage({ x: 3, y: 4 }) }
+}
+```
+
+```js
+// hitung.mjs
+WorkerScript.onMessage = function (pesan) {
+    // pekerjaan berat di sini (di thread lain)
+    WorkerScript.sendMessage({ balasan: 'jumlah = ' + (pesan.x + pesan.y) })
+}
+```
+
+**Bedah kode**
+- `source: 'hitung.mjs'` menunjuk skrip pekerja. Berkas berakhiran `.mjs` dianggap modul ECMAScript (dapat memakai `import`/`export`, dan dijalankan dalam mode ketat); selain itu dianggap JavaScript biasa.
+- `sendMessage(obj)` mengirim pesan ke skrip, dan `onMessage` di sisi QML menerima balasan.
+- Fungsi `WorkerScript.onMessage()` berjalan di thread terpisah, sehingga skripnya dievaluasi dalam konteks terpisah dari mesin QML utama.
+
+**Batasan**
+- Skrip pekerja tak bisa mengakses properti, method, atau atribut item QML, juga properti konteks yang ditetapkan pada mesin.
+- Pesan hanya boleh berisi boolean, angka, string, objek dan array JavaScript, serta objek `ListModel`; tipe `QObject*` lain tidak diizinkan.
+- Semua objek dan array disalin ke dalam pesan; perubahan di thread lain pada objek yang dikirim tak tercermin di aslinya, kecuali `ListModel`.
+- Setiap elemen `WorkerScript` membuat mesin JavaScript terpisah untuk isolasi dan keamanan thread, sehingga konsumsi memori bisa tinggi; pertimbangkan berbagi satu `WorkerScript`.
+- Skrip JS biasa tak bisa memakai sintaks `.import`.
+
+**`ListModel` dari thread pekerja**
+
+```js
+// dataloader.mjs
+WorkerScript.onMessage = function (pesan) {
+    pesan.model.append({ waktu: new Date().toTimeString() })
+    pesan.model.sync()            // WAJIB, kalau tidak perubahan tak terlihat di thread utama
+}
+```
+
+`sync()` harus dipanggil dari thread eksternal; tanpanya, perubahan pada daftar dari thread itu tak tercermin pada model di thread utama.
+
+**Kapan memakai `WorkerScript`?** Hanya bila logikanya murni JS dan datanya sederhana. Untuk arsitektur berpusat C++ (seperti Fase 10 ini), pekerja C++ (10.7.2–10.7.4) lebih aman, lebih cepat, dan bertipe. `WorkerScript` tak memberi akses ke C++ terdaftar.
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Mengira skrip pekerja bisa mengakses item QML | Galat/`undefined` | Kirim data lewat pesan |
+| Mengirim `QObject*` selain `ListModel` | Ditolak | Kirim nilai JS |
+| Lupa `sync()` pada `ListModel` | Perubahan tak terlihat | Panggil `sync()` |
+| Banyak `WorkerScript` | Memori besar (mesin JS per elemen) | Bagi satu pekerja |
+| Berharap kecepatan C++ | Lambat | Pekerja C++ |
+
+## 10.7.7 *Race condition* dan penguncian dasar
+
+> *Balapan data bukan bug yang bisa dilihat. Ia adalah bug yang menunggu giliran Anda.*
+
+**Konsep.** *Race condition* (tepatnya *data race*) terjadi saat dua thread mengakses data yang sama, setidaknya satu menulis, tanpa sinkronisasi. Dalam C++ ini **perilaku tak terdefinisi**, bukan hanya "hasil acak". Dalam konteks keamanan, ia memberi jalan bagi korupsi memori dan serangan *time-of-check to time-of-use* (TOCTOU).
+
+**Contoh klasik: penghitung bersama**
+
+```
+ thread A: baca n=5   ->   tambah 1   ->   tulis n=6
+ thread B:      baca n=5   ->   tambah 1   ->   tulis n=6     (seharusnya 7)
+```
+
+**Tiga cara memperbaikinya (urut dari yang paling disukai)**
+
+1. **Jangan berbagi.** Tiap thread punya data sendiri, hasilnya digabung lewat pesan (sinyal). Tidak perlu kunci, tidak ada *deadlock*.
+2. **Atomik** untuk satu nilai sederhana:
+```cpp
+std::atomic<int> hitungan{0};
+hitungan.fetch_add(1, std::memory_order_relaxed);       // aman tanpa kunci
+```
+3. **Mutex** untuk bagian kritis lebih besar:
+```cpp
+#include <QMutex>
+#include <QMutexLocker>
+
+class Cache
+{
+public:
+    void taruh(const QString &k, const QString &v)
+    {
+        QMutexLocker kunci(&m_kunci);                   // RAII: terkunci sampai akhir blok
+        m_data.insert(k, v);
+    }
+    QString ambil(const QString &k) const
+    {
+        QMutexLocker kunci(&m_kunci);
+        return m_data.value(k);
+    }
+private:
+    mutable QMutex m_kunci;
+    QHash<QString, QString> m_data;
+};
+```
+
+**Bedah kode**
+- `std::atomic<int>` menjamin operasi baca-ubah-tulis tak terpecah. `fetch_add` menambah secara atomik.
+- `QMutexLocker kunci(&m_kunci)` mengunci di konstruktor dan membuka di destruktor, jadi kunci terbuka juga saat `return` dini atau pengecualian (RAII, 10.1.2).
+- `mutable QMutex` agar metode `const` boleh mengunci.
+- Seluruh akses ke `m_data` dilindungi kunci yang sama. Satu akses tak terlindungi merusak seluruh jaminan.
+
+**Aturan penguncian**
+- **Bagian kritis sependek mungkin.** Jangan lakukan I/O atau pekerjaan lama sambil memegang kunci.
+- **Jangan memanggil kode tak dikenal saat memegang kunci,** termasuk memancarkan sinyal (slot bisa memanggil balik dan mengunci lagi).
+- **Urutan kunci konsisten** bila memakai lebih dari satu (mencegah *deadlock*).
+- **`QReadWriteLock`** bila banyak pembaca dan sedikit penulis. **`QSemaphore`/`QWaitCondition`** untuk produsen-konsumen (periksa halaman *Synchronizing Threads* di dokumentasi).
+- **Memori:** atomik `relaxed` cukup untuk penghitung independen. Untuk bendera yang menandai "data siap", gunakan urutan memori `acquire`/`release` atau mutex.
+
+**Mendeteksi balapan: ThreadSanitizer**
+
+```bash
+g++ -std=c++17 -g -O1 -fsanitize=thread -o race race.cpp \
+    $(pkg-config --cflags --libs Qt6Core Qt6Concurrent)
+./race            # TSan melaporkan: WARNING: ThreadSanitizer: data race
+```
+
+TSan tak bisa digabung dengan ASan di satu build. Ia dapat memberi peringatan dari internal Qt (jangan panik, fokus pada kode Anda). Jalankan uji konkurensi Anda dengan TSan secara rutin.
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| Mengakses data bersama tanpa sinkronisasi | Perilaku tak terdefinisi | Jangan berbagi / atomik / mutex |
+| `volatile` dianggap sinkronisasi | Tidak menjamin apa pun | `std::atomic` atau mutex |
+| Mengunci lalu memanggil sinyal | *Deadlock* via slot yang mengunci balik | Lepas kunci sebelum emit |
+| Dua mutex dikunci dengan urutan berbeda | *Deadlock* | Urutan konsisten (atau `std::scoped_lock`) |
+| Bagian kritis panjang | UI dan thread lain tersendat | Pendekkan |
+| Menguji hanya "jalan di mesin saya" | Balapan baru muncul di produksi | TSan dan uji berulang |
+
+## 10.7.8 Pembatalan, pematian, dan batas sumber daya `[TAMBAHAN]`
+
+> *Tugas yang tak bisa dihentikan adalah tugas yang akan menyandera Anda.*
+
+**Pembatalan kooperatif.** Pembatalan harus berupa permintaan yang diperiksa tugas, bukan pembunuhan. `terminate()` dapat menghentikan thread di titik mana pun, termasuk saat mengubah data atau memegang mutex, tanpa kesempatan membersihkan. Ada tiga cara kooperatif:
+
+| Cara | Kapan |
+| --- | --- |
+| `std::atomic_bool m_batal` dibaca berkala di loop | Umum, bekerja dengan `QtConcurrent` dan `QThreadPool` |
+| `QThread::isInterruptionRequested()` | Di dalam thread `QThread` |
+| `QPromise::isCanceled()` | Tugas `QtConcurrent` berbasis `QPromise` |
+
+Periksa bendera tidak terlalu sering (overhead) dan tidak terlalu jarang (respons lambat). Lab memeriksa tiap ~4 juta iterasi.
+
+**Pematian yang benar** (urutan penting)
+
+```
+ 1. beri tahu semua tugas: batalkan (flag/requestInterruption)
+ 2. hentikan penerimaan tugas baru
+ 3. keluarkan event loop: quit()
+ 4. tunggu: wait(batas waktu) / waitForFinished() / waitForDone(batas waktu)
+ 5. baru hancurkan objek yang dipakai tugas
+```
+
+- `wait()` memblokir sampai thread selesai atau batas waktu tercapai, setara `pthread_join()`. Bentuk `wait(QDeadlineTimer)` mencegah macet selamanya.
+- Karena destruktor `QFuture` tidak menunggu, objek yang dipakai tugas harus menunggu future-nya sendiri di destruktor. Lab melakukannya.
+- Saat aplikasi keluar, sambungkan ke `QCoreApplication::aboutToQuit` untuk memicu pematian.
+
+**Batas sumber daya (pertahanan terhadap penolakan layanan)**
+
+| Risiko | Batas |
+| --- | --- |
+| Terlalu banyak thread | `setMaxThreadCount`; jangan buat thread per permintaan |
+| Antrean tugas tak terbatas | Tolak bila sibuk (`sibuk`), `tryStart`, batasi panjang antrean |
+| Satu tugas lama menyandera | Batas waktu + pembatalan |
+| Memori tak terbatas per tugas | Batasi ukuran masukan dan keluaran |
+| Parameter dari QML sembarang | Validasi dan batasi (`qBound`) |
+| Tugas memblokir menghabiskan pool | Pool terpisah |
+
+**Nama thread dan pemantauan di Arch**
+
+```bash
+ps -L -o pid,tid,comm -p $(pgrep applabthread)       # daftar thread beserta namanya
+top -H -p $(pgrep applabthread)                       # penggunaan CPU per thread
+```
+
+`setObjectName` pada `QThread` memberi nama yang terlihat di sini (di Linux terlihat lewat `ps -L`).
+
+**Jebakan dan solusi**
+
+| Jebakan | Akibat | Solusi |
+| --- | --- | --- |
+| `terminate()` | Data rusak, mutex tak dilepas | Pembatalan kooperatif |
+| Menghancurkan objek sebelum tugas selesai | *Use-after-free* | Tunggu future/thread/pool dulu |
+| `wait()` tanpa batas | Aplikasi tak mau keluar | `wait(QDeadlineTimer)` + log |
+| Tak ada batas tugas bersamaan | DoS dari klik atau permintaan berulang | Guard `sibuk` atau antrean terbatas |
+| Flag batal tak pernah diperiksa | Tugas tak bisa dihentikan | Periksa berkala di loop |
+
+## 10.7.9 Thread dan Qt Quick `[TAMBAHAN]`
+
+> *Dua dunia yang berjalan paralel: logika di satu sisi, penggambaran di sisi lain.*
+
+Bagian ini dari pengetahuan umum saya tentang Qt Quick. Periksa dokumentasi *Qt Quick Scene Graph* untuk rincian.
+
+- **Render thread.** Banyak konfigurasi Qt Quick menjalankan penggambaran di thread terpisah (*threaded render loop*), sementara logika dan binding di thread GUI. Mode diatur dengan `QSG_RENDER_LOOP=basic|threaded`.
+- **Animator vs Animation.** Tipe `Animator` (mis. `RotationAnimator`) berjalan di render thread dan tetap mulus walau thread GUI sibuk. `NumberAnimation` berjalan di thread GUI dan ikut membeku. Lab menunjukkan perbedaannya.
+- **`Image { asynchronous: true }`** mendekode gambar di thread terpisah, sehingga muatan gambar besar tak membekukan UI.
+- **`QQuickItem` kustom** yang menimpa `updatePaintNode` dijalankan di render thread sementara thread GUI dihentikan sementara. Di sana hanya sentuh data item yang aman, dan jangan memicu pekerjaan lain.
+- **Hasil ke model:** selalu diterapkan di thread GUI (10.5).
+
+## 10.7.10 Lab terpadu `[TAMBAHAN]`
+
+Proyek `labthread`: kelas `Pekerja` menjalankan perhitungan berat di thread kerja dengan progres, pembatalan, dan pematian bersih. Ada tombol yang sengaja membekukan UI sebagai pembanding. Latihan kurikulum (panggil `hitungBerat()` dari tombol dan tampilkan hasil sambil memastikan animasi tetap mulus) ada di dalamnya.
+
+```cmake
+# CMakeLists.txt
+cmake_minimum_required(VERSION 3.21)
+project(labthread LANGUAGES CXX)
+
+find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent)
+qt_standard_project_setup(REQUIRES 6.5)
+
+qt_add_executable(applabthread main.cpp)
+
+qt_add_qml_module(applabthread
+    URI LabThread
+    QML_FILES Main.qml
+    SOURCES pekerja.h pekerja.cpp
+)
+
+target_link_libraries(applabthread PRIVATE Qt6::Quick Qt6::Concurrent)
+```
+
+`main.cpp` sama seperti di 10.3.8, dengan `engine.loadFromModule("LabThread", "Main");`.
+
+```cpp
+// pekerja.h
+#pragma once
+#include <QFuture>
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+#include <atomic>
+
+class Pekerja : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool sibuk READ sibuk NOTIFY sibukChanged FINAL)
+    Q_PROPERTY(double kemajuan READ kemajuan NOTIFY kemajuanChanged FINAL)
+
+public:
+    explicit Pekerja(QObject *parent = nullptr) : QObject(parent) {}
+    ~Pekerja() override;
+
+    bool sibuk() const { return m_sibuk; }
+    double kemajuan() const { return m_kemajuan; }
+
+    Q_INVOKABLE void mulai(int iterasi);
+    Q_INVOKABLE void batal() { m_batal.store(true); }
+    Q_INVOKABLE void hitungBlokirUI(int iterasi);        // DEMO KESALAHAN: membekukan UI
+
+signals:
+    void sibukChanged();
+    void kemajuanChanged();
+    void hasil(qint64 nilai);
+    void galat(const QString &pesan);
+
+private:
+    void setSibuk(bool b);
+    void setKemajuan(double k);
+
+    QFuture<qint64> m_masaDepan;
+    std::atomic_bool m_batal{false};
+    bool m_sibuk = false;
+    double m_kemajuan = 0.0;
+};
+```
+
+```cpp
+// pekerja.cpp
+#include "pekerja.h"
+
+#include <QMetaObject>
+#include <QtConcurrent>
+#include <functional>
+
+namespace {
+constexpr int BatasIterasi = 2'000'000'000;
+
+// Mengembalikan jumlah, atau -1 bila dibatalkan. TIDAK menyentuh objek QObject apa pun.
+qint64 kerjaBerat(int iterasi, const std::atomic_bool *batal,
+                  const std::function<void(int)> &lapor)
+{
+    qint64 jumlah = 0;
+    int terakhir = -1;
+    for (int i = 0; i < iterasi; ++i) {
+        jumlah += (static_cast<quint32>(i) * 2654435761u) >> 28;
+        if ((i & 0x3FFFFF) == 0) {                                   // periksa tiap ~4 juta iterasi
+            if (batal && batal->load(std::memory_order_relaxed))
+                return -1;
+            const int persen = static_cast<int>(100LL * i / iterasi);
+            if (lapor && persen != terakhir) {
+                lapor(persen);
+                terakhir = persen;
+            }
+        }
+    }
+    return jumlah;
+}
+}
+
+Pekerja::~Pekerja()
+{
+    m_batal.store(true);
+    m_masaDepan.waitForFinished();            // tunggu tugas sebelum anggota dihancurkan
+}
+
+void Pekerja::setSibuk(bool b)
+{
+    if (m_sibuk == b) return;
+    m_sibuk = b;
+    emit sibukChanged();
+}
+
+void Pekerja::setKemajuan(double k)
+{
+    if (qFuzzyCompare(1 + m_kemajuan, 1 + k)) return;
+    m_kemajuan = k;
+    emit kemajuanChanged();
+}
+
+void Pekerja::mulai(int iterasi)
+{
+    if (m_sibuk) return;                                      // satu tugas pada satu waktu
+    iterasi = qBound(1, iterasi, BatasIterasi);               // parameter dari QML: batasi
+    m_batal.store(false);
+    setKemajuan(0.0);
+    setSibuk(true);
+
+    const std::atomic_bool *bendera = &m_batal;
+    auto lapor = [this](int persen) {                         // dipanggil DARI thread kerja
+        QMetaObject::invokeMethod(this, [this, persen] { setKemajuan(persen / 100.0); },
+                                  Qt::QueuedConnection);
+    };
+
+    m_masaDepan = QtConcurrent::run([iterasi, bendera, lapor] {
+        return kerjaBerat(iterasi, bendera, lapor);
+    });
+
+    m_masaDepan.then(this, [this](qint64 nilai) {             // berjalan di thread UI
+        setSibuk(false);
+        if (nilai < 0) {
+            emit galat(QStringLiteral("dibatalkan"));
+        } else {
+            setKemajuan(1.0);
+            emit hasil(nilai);
+        }
+    });
+}
+
+void Pekerja::hitungBlokirUI(int iterasi)
+{
+    if (m_sibuk) return;
+    iterasi = qBound(1, iterasi, BatasIterasi);
+    emit hasil(kerjaBerat(iterasi, nullptr, {}));             // ← UI membeku selama ini
+}
+```
+
+```qml
+// Main.qml
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import LabThread
+
+ApplicationWindow {
+    visible: true; width: 480; height: 440; title: 'Lab 10.7'
+
+    Pekerja {
+        id: pekerja
+        onHasil: (nilai) => log.append('hasil = ' + nilai)
+        onGalat: (pesan) => log.append('GALAT: ' + pesan)
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 10
+
+        RowLayout {
+            spacing: 24
+            Rectangle {                                       // dianimasikan di thread GUI
+                width: 48; height: 48; color: 'steelblue'
+                NumberAnimation on rotation { from: 0; to: 360; duration: 1500; loops: Animation.Infinite }
+                Label { anchors.centerIn: parent; text: 'UI'; color: 'white' }
+            }
+            Rectangle {                                       // animator: dijalankan di render thread
+                width: 48; height: 48; color: 'seagreen'
+                RotationAnimator on rotation { from: 0; to: 360; duration: 1500; loops: Animation.Infinite }
+                Label { anchors.centerIn: parent; text: 'RT'; color: 'white' }
+            }
+            Label { text: pekerja.sibuk ? 'Bekerja ' + Math.round(pekerja.kemajuan * 100) + '%' : 'Siap' }
+        }
+
+        ProgressBar { Layout.fillWidth: true; value: pekerja.kemajuan }
+
+        RowLayout {
+            Button { text: 'Hitung (thread kerja)'; enabled: !pekerja.sibuk; onClicked: pekerja.mulai(1500000000) }
+            Button { text: 'Batal'; enabled: pekerja.sibuk; onClicked: pekerja.batal() }
+            Button { text: 'Di thread UI (JANGAN)'; onClicked: pekerja.hitungBlokirUI(1500000000) }
+        }
+
+        ScrollView {
+            Layout.fillWidth: true; Layout.fillHeight: true
+            TextArea { id: log; readOnly: true; wrapMode: TextArea.Wrap }
+        }
+    }
+}
+```
+
+```bash
+cmake -S . -B build && cmake --build build && ./build/applabthread
+ps -L -o pid,tid,comm -p $(pgrep applabthread)     # lihat thread kerja saat "Hitung" berjalan
+```
+
+**Yang diamati**
+1. Klik "Hitung (thread kerja)": persentase dan `ProgressBar` naik mulus. Kedua kotak berputar tanpa tersendat.
+2. Klik "Batal" di tengah: log menampilkan `GALAT: dibatalkan`, dan tombol kembali aktif.
+3. Klik "Di thread UI (JANGAN)": kotak biru **membeku**, jendela tak merespons beberapa detik. Kotak hijau (animator di render thread) biasanya tetap berputar. Setelah selesai, `hasil = ...` muncul.
+4. Klik "Hitung" berulang saat sibuk: diabaikan (guard `m_sibuk`).
+5. Tutup jendela saat tugas berjalan: aplikasi keluar bersih karena destruktor membatalkan dan menunggu tugas.
+
+**Lab keselamatan thread (sengaja salah).** Buat berkas `race.cpp` terpisah:
+
+```cpp
+#include <QCoreApplication>
+#include <QDebug>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QtConcurrent>
+#include <atomic>
+
+int main(int argc, char *argv[])
+{
+    QCoreApplication app(argc, argv);
+
+    constexpr int N = 100000;
+    int biasa = 0;                              // BALAPAN DATA (sengaja salah)
+    std::atomic<int> atomik{0};
+    int terkunci = 0;
+    QMutex kunci;
+
+    auto kerja = [&] {
+        for (int i = 0; i < N; ++i) {
+            ++biasa;                            // tak aman
+            atomik.fetch_add(1, std::memory_order_relaxed);
+            QMutexLocker l(&kunci);
+            ++terkunci;
+        }
+    };
+
+    QFuture<void> a = QtConcurrent::run(kerja);
+    QFuture<void> b = QtConcurrent::run(kerja);
+    a.waitForFinished();
+    b.waitForFinished();
+
+    qDebug() << "harapan:" << 2 * N << "| biasa:" << biasa
+             << "| atomik:" << atomik.load() << "| terkunci:" << terkunci;
+}
+```
+
+```bash
+g++ -std=c++17 -g -O1 -fsanitize=thread -o race race.cpp $(pkg-config --cflags --libs Qt6Core Qt6Concurrent)
+./race
+```
+
+Hasil khas: `biasa` lebih kecil dari 200000 (tambahan hilang), sedangkan `atomik` dan `terkunci` tepat 200000. TSan menampilkan `WARNING: ThreadSanitizer: data race` untuk `biasa`. Perbaiki `biasa` dengan `std::atomic` atau `QMutex`, jalankan ulang, dan peringatan hilang.
+
+**Percobaan yang disarankan**
+1. Hapus `m_masaDepan.waitForFinished()` dari destruktor dan tutup jendela saat tugas berjalan. Jalankan dengan sanitizer (ASan, 10.1.9) untuk melihat akses ke objek yang sudah mati.
+2. Hapus guard `if (m_sibuk) return;` dan klik "Hitung" berulang. Amati jumlah thread di `ps -L`.
+3. Hapus objek konteks `this` dari `then(...)`, lalu cetak `QThread::isMainThread()` di dalam continuation untuk melihat thread tempat ia jalan.
+4. Ubah `lapor` agar memancarkan progres di setiap iterasi dan amati UI tersendat.
+5. Ganti `QtConcurrent::run` dengan pola objek pekerja dari 10.7.3 dan bandingkan.
+6. Ganti `std::atomic_bool` dengan `bool` biasa dan jalankan TSan.
+
+**Latihan tambahan**
+1. Tambahkan `QThreadPool` kustom dengan `maxThreadCount` 2 dan jalankan empat tugas. Amati dua yang antre.
+2. Terapkan hasil ke `PerangkatModel` (10.5): pekerja menghasilkan `QList<Item>`, dan satu `beginInsertRows` besar di thread UI.
+3. Tambahkan `WorkerScript` untuk menghitung hal sederhana dan bandingkan kecepatannya dengan C++.
+4. Tulis uji `QSignalSpy` yang memastikan `hasil` dipancarkan di thread utama.
+
+## Terminologi esensial
+
+| Istilah | Penjelasan |
+| --- | --- |
+| **Thread affinity** | Thread tempat sebuah `QObject` hidup; slotnya jalan di sana |
+| **Thread utama / GUI thread** | Thread `QCoreApplication`; memproses event GUI |
+| **Event loop** | Perulangan yang memproses event dan sinyal antrean di sebuah thread |
+| **Koneksi antrean (*queued*)** | Sinyal dikirim sebagai event ke thread penerima |
+| **`QtConcurrent::run`** | Menjalankan fungsi di thread pool, mengembalikan `QFuture` |
+| **`QFuture` / `QPromise`** | Hasil komputasi asinkron / penulisnya |
+| **`then(konteks, fn)`** | Lanjutan setelah future selesai, jalan di thread konteks |
+| **`QFutureWatcher`** | Pengamat future yang memancarkan sinyal |
+| **Worker object** | `QObject` yang dipindah ke thread untuk mengerjakan tugas lewat slot |
+| **`moveToThread`** | Memindahkan thread affinity sebuah objek |
+| **`QThreadPool` / `QRunnable`** | Kolam thread / satuan tugas |
+| **`WorkerScript`** | Thread untuk JavaScript murni di QML |
+| **Data race** | Akses bersamaan tak tersinkronisasi pada data yang sama (UB) |
+| **Mutex / atomik** | Kunci pengecualian bersama / operasi tak terpecah |
+| **Deadlock** | Thread saling menunggu selamanya |
+| **Pembatalan kooperatif** | Tugas memeriksa bendera berhenti, bukan dibunuh |
+| **ThreadSanitizer (TSan)** | Instrumentasi kompilator pendeteksi *data race* |
+
+## Hubungan dengan modul lain
+
+- **Prasyarat:** 10.1 (lambda, RAII, `const&`), 10.2 (sinyal-slot, jenis koneksi, thread affinity pengantar), 10.3–10.4 (objek terdaftar, kepemilikan, parameter tak tepercaya), 10.5 (model dan aturan thread-nya), 10.6 (API asinkron; kapan tak perlu thread).
+- **Menjadi dasar untuk:** aplikasi nyata yang responsif; pekerjaan berat (pemrosesan berkas besar, kompresi, parsing) yang dikirim hasilnya ke model dan UI.
+- **Menyambung ke:** 9.x (animasi, `Image.asynchronous`, UI yang tetap responsif), kurikulum systemd (konkurensi layanan dan batas sumber daya), dan Fase berikutnya dalam kurikulum.
+
+## Tips dan praktik terbaik
+
+1. **Tanyakan dulu: perlukah thread?** I/O sudah asinkron lewat sinyal. Thread untuk CPU berat atau API yang memblokir.
+2. **Kirim pesan, jangan bagikan keadaan.** Nilai tak berubah lewat sinyal queued.
+3. **`then(this, ...)` atau `invokeMethod(this, ..., Queued)`** untuk kembali ke thread UI.
+4. **Satu tugas pada satu waktu** (guard `sibuk`), atau antrean/pool yang dibatasi.
+5. **Pembatalan kooperatif** dengan bendera atomik atau `isInterruptionRequested`. Tak pernah `terminate()`.
+6. **Pematian berurutan:** batalkan, `quit()`, tunggu dengan batas waktu, baru hancurkan objek.
+7. **Jangan memanggil API model dan QML dari thread kerja.**
+8. **Pendek dan jarang:** kunci pendek, jangan emit saat mengunci, urutan kunci konsisten.
+9. **Gunakan TSan** pada uji konkurensi. Balapan yang "tak pernah terlihat" adalah yang paling berbahaya.
+10. **Beri nama thread** (`setObjectName`) agar terlihat di `ps -L` dan `top -H`.
+
+## Kesalahan umum dan solusi
+
+| Kesalahan | Akibat | Solusi |
+| --- | --- | --- |
+| Menyentuh properti QML/GUI dari thread kerja | Balapan, *crash* | Kirim hasil lewat sinyal/`invokeMethod` |
+| Mengubah properti QML dari thread kerja | Perilaku tak terdefinisi | Hasil dikirim, diterapkan di thread UI |
+| Slot di subkelas `QThread` | Jalan di thread lama | Objek pekerja + `moveToThread` |
+| Memanggil slot pekerja langsung | Jalan di thread pemanggil | Lewat sinyal |
+| Berbagi data bisa-diubah tanpa sinkronisasi | *Data race* | Jangan berbagi / atomik / mutex |
+| Lambda menangkap `this` atau referensi lokal | Akses objek mati | Tangkap salinan; tunggu tugas di destruktor |
+| `then()` tanpa objek konteks | Lanjutan jalan di thread kerja | `then(this, ...)` |
+| Mengira `run()` bisa dibatalkan | Tugas tak berhenti | Bendera atomik / `QPromise` |
+| `terminate()` | Mutex tak dilepas, data rusak | Pembatalan kooperatif |
+| Menghapus `QThread` yang berjalan | *Crash* | `quit()` + `wait()` |
+| `BlockingQueuedConnection` | *Deadlock* | Antrean biasa |
+| Menunggu tanpa batas saat keluar | Aplikasi macet | `wait(QDeadlineTimer)` |
+| Tak ada batas tugas bersamaan | DoS | Guard `sibuk`, `setMaxThreadCount`, `tryStart` |
+| Mengunci lalu emit sinyal | *Deadlock* | Lepas kunci sebelum emit |
+| Progres dipancarkan tiap iterasi | UI tersendat | Pancarkan saat berubah |
+| `WorkerScript` mengharapkan akses ke item QML | Gagal | Kirim data lewat pesan |
+| Tak memanggil `sync()` pada `ListModel` pekerja | Perubahan tak terlihat | `sync()` |
+
+## Cek pemahaman: jawaban
+
+**Mengapa hasil perhitungan tidak boleh langsung menulis ke objek QML dari thread kerja?**
+- **Objek QML bukan milik thread kerja.** Mesin QML dan objeknya hidup di thread UI (thread utama). Binding dievaluasi, sinyal diproses, dan *scene graph* diperbarui di sana tanpa penguncian. Menulis dari thread lain berarti dua thread mengakses data yang sama tanpa sinkronisasi: *data race*, yang dalam C++ adalah perilaku tak terdefinisi.
+- **Akibat praktis:** nilai properti rusak setengah jadi, sinyal terpancar di thread yang salah sehingga slotnya berjalan di thread tak terduga, dan *crash* acak yang sulit direproduksi. Bahkan bila terlihat "berjalan", itu keberuntungan, bukan kebenaran.
+- **Cara yang benar:** thread kerja hanya menghasilkan **nilai**. Kirim ke thread UI lewat sinyal koneksi antrean, atau `then(this, ...)`, atau `QMetaObject::invokeMethod(this, ..., Qt::QueuedConnection)`. Di thread UI, setter properti dipanggil secara sah. Dokumentasi menganjurkan sinyal-slot untuk mengirim data antar thread karena tak butuh penguncian eksplisit.
+- **Ringkasnya:** thread kerja memikirkan, thread UI menulis.
+
+## Referensi
+
+*Halaman QThread saya baca langsung dari dokumentasi Qt 6.12. Fakta QFuture/QtConcurrent, Thread-Support in Qt Modules (implicit sharing), WorkerScript, dan ListModel saya verifikasi lewat hasil pencarian dokumentasi dan blog Qt resmi (6.x). Bagian yang saya tandai "pengetahuan umum" belum saya baca di sesi ini. Tautan lain mengikuti pola URL resmi.*
+
+- **Dari kurikulum:** [Threading and Concurrent Programming](https://doc.qt.io/qt-6/thread-basics.html) · [Qt Concurrent](https://doc.qt.io/qt-6/qtconcurrent-index.html) · [QThread](https://doc.qt.io/qt-6/qthread.html)
+- **Thread di Qt:** [Multi-threading in Qt](https://doc.qt.io/qt-6/threads.html) · [Synchronizing Threads](https://doc.qt.io/qt-6/threads-synchronizing.html) · [Threads and QObjects](https://doc.qt.io/qt-6/threads-qobject.html) · [Reentrancy and Thread-Safety](https://doc.qt.io/qt-6/threads-reentrancy.html) · [Thread-Support in Qt Modules](https://doc.qt.io/qt-6/threads-modules.html)
+- **Future dan tugas:** [QFuture](https://doc.qt.io/qt-6/qfuture.html) · [QPromise](https://doc.qt.io/qt-6/qpromise.html) · [QFutureWatcher](https://doc.qt.io/qt-6/qfuturewatcher.html) · [QThreadPool](https://doc.qt.io/qt-6/qthreadpool.html) · [QRunnable](https://doc.qt.io/qt-6/qrunnable.html) · [Asynchronous APIs in Qt 6 (blog Qt)](https://www.qt.io/blog/asynchronous-apis-in-qt-6)
+- **Sinkronisasi:** [QMutex](https://doc.qt.io/qt-6/qmutex.html) · [QMutexLocker](https://doc.qt.io/qt-6/qmutexlocker.html) · [QReadWriteLock](https://doc.qt.io/qt-6/qreadwritelock.html) · [QSemaphore](https://doc.qt.io/qt-6/qsemaphore.html) · [QWaitCondition](https://doc.qt.io/qt-6/qwaitcondition.html) · [std::atomic](https://en.cppreference.com/w/cpp/atomic/atomic)
+- **QML:** [WorkerScript](https://doc.qt.io/qt-6/qml-qtqml-workerscript-workerscript.html) · [ListModel](https://doc.qt.io/qt-6/qml-qtqml-models-listmodel.html) · [Qt Quick Scene Graph](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html)
+- **Alat:** [ThreadSanitizer C++ Manual](https://github.com/google/sanitizers/wiki/ThreadSanitizerCppManual) · [Qt di ArchWiki](https://wiki.archlinux.org/title/Qt)
+
+---
+
+**Modul 10.7 selesai, dan dengan itu seluruh Fase 10 (Modul 10.1–10.7) tuntas.**
+
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
 > - **[⬅️ Sebelumnya][sebelumnya]**
