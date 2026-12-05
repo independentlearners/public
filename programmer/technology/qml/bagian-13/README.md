@@ -842,6 +842,1093 @@ Karena port itu adalah saluran yang memungkinkan klien memeriksa dan **menjalank
 
 Modul 12.1 selesai. Berikutnya **lanjut ke Modul 12.2 — Analisis Statis dan Pemformatan** (`qmllint`, `qmlformat`, `qmlls`, peringatan C++)
 
+---
+
+# Audit singkat sebelum materi
+
+Saya mencocokkan teks kurikulum Modul 12.2 dengan dokumentasi Qt 6.12 (`qmllint`, `qmlformat`, `qmlls`) dan dokumentasi alat C++ yang disebutnya.
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan 12.1 → 12.2 dan prasyaratnya | Logis. Dasar linting sudah ada di Modul 8.4, informasi tipe di 8.1, compiler QML di 11.5. | 12.2 memperdalam dan mengotomatiskan, tidak mengulang dasar |
+| 2 | Contoh kurikulum (`qmllint`, `--help`, `qmlformat -i`, `all_qmllint`) | Semua valid. `all_qmllint` dibuat otomatis oleh `qt_add_qml_module`. | Ditambah letak biner di Arch (tidak semuanya ada di PATH) |
+| 3 | `qmlformat` | Daftar opsi 6.12 tidak punya mode "cek saja" (`--check`). Cara memeriksa format di CI belum dibahas. | **TAMBAHAN** di 12.2.3: teknik `diff`, `git diff --exit-code`, `// qmlformat off/on` |
+| 4 | 12.2.2 "import tak terpakai" | Pada pengaturan bawaan `unused-imports` hanya tingkat *info* dan tidak memengaruhi exit code. | Diperjelas, plus cara menaikkan tingkatnya |
+| 5 | Kategori `unqualified` | Mencakup tiga situasi (akses tanpa kualifikasi, scope attached/grouped tak dikenal, handler tanpa signal) dan handler implisit di `Connections` yang usang. | Diperjelas di 12.2.2 |
+| 6 | 12.2.4 `qmlls` | Butuh lokasi build dir. Sejak Qt 6.10 `QT_QML_GENERATE_QMLLS_INI` usang tanpa pengganti, dan entri `buildDir`/`docDir`/`importPaths` di `.qmlls.ini` tak lagi wajib. `qmlls` juga bisa memicu `cmake` otomatis. | **TAMBAHAN**, plus catatan keamanan |
+| 7 | 12.2.5 C++ | `-Wall -Wextra` dan `clang-tidy` benar. Belum ada clazy dan makro deprecation Qt (`QT_DISABLE_DEPRECATED_BEFORE` usang sejak 6.5, gantinya `QT_DISABLE_DEPRECATED_UP_TO`). | **TAMBAHAN** |
+| 8 | 12.2.6 hook dan build | Belum ada `--json`, `--max-warnings`, `.qmllint.ini`, `--fix`/`--dry-run`, `// qmllint disable`, `@Deprecated`, `.contextProperties.ini`, dan peringatan sandbox dari dokumentasi. | **TAMBAHAN** |
+
+Catatan sumber untuk baris 2 dan 7: modul yang punya berkas `.qml` otomatis mendapat target lint bernama `<target>_qmllint`, dan `all_qmllint` menaungi semuanya. Clazy adalah plugin compiler clang yang memahami semantik Qt dan memberi lebih dari 50 peringatan terkait Qt. Qt menyediakan makro untuk menyingkirkan API usang sampai versi tertentu dan makro lain untuk membatasi peringatan usang sampai versi tertentu. Makro `QT_DISABLE_DEPRECATED_BEFORE` sendiri sudah usang sejak 6.5.
+
+---
+
+# Modul 12.2 — Analisis Statis dan Pemformatan
+
+```
+ 12.1 Debugging [selesai] ──▶ ► 12.2 Analisis Statis & Format ◄ ──▶ 12.3 Qt Quick Test ──▶ 12.4 Strategi
+   (MELIHAT bug)                  (MENCEGAH bug sebelum program jalan)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab (Arch)
+- **12.2.1** `qmllint` dan kategori peringatan `[+ level dan exit code, .qmllint.ini, --fix, direktif inline, @Deprecated, --json, sandbox]`
+- **12.2.2** Peringatan paling sering `[+ peta kategori, tiga wajah unqualified, required property]`
+- **12.2.3** `qmlformat` `[+ .qmlformat.ini, normalize vs group, cek format di CI, off/on]`
+- **12.2.4** `qmlls` di editor `[+ build dir, Neovim/Helix, keamanan CMake otomatis]`
+- **12.2.5** Analisis statis C++ `[+ clazy, makro deprecation, pilihan alat]`
+- **12.2.6** Integrasi ke build dan hook git `[+ satu pintu masuk, CI, pre-commit framework, blame-ignore]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan empat alat yang memeriksa kode **tanpa menjalankannya**:
+
+- **`qmllint`**: linter QML.
+- **`qmlformat`**: penyeragam gaya penulisan.
+- **`qmlls`**: language server yang membawa keduanya ke editor.
+- **Peringatan compiler dan alat C++**: `-Wall -Wextra`, `clang-tidy`, clazy.
+
+Di 12.1 Anda belajar *melihat* bug yang sudah terjadi. Di sini Anda belajar menolaknya **sebelum program berjalan**. Banyak pesan yang Anda baca di 12.1.2 (`Unable to assign`, `Cannot assign to non-existent property`, handler tanpa signal) ternyata bisa ditangkap lebih awal oleh `qmllint`.
+
+## B. Konsep kunci dan filosofi
+
+**1. Geser ke kiri (*shift-left*).** Makin awal bug ditemukan, makin murah memperbaikinya.
+
+```
+ BIAYA MEMPERBAIKI BUG   rendah ─────────────────────────────────────▶ tinggi
+
+ [1] saat mengetik   [2] saat simpan   [3] saat commit   [4] di CI     [5] di tangan pengguna
+  qmlls               qmlformat         hook qmllint      all_qmllint    debugging (12.1)
+  detik               detik             detik–menit       menit          hari–minggu
+```
+
+**2. Empat peran yang berbeda.** Jangan tertukar:
+
+| Alat | Analogi | Apa yang dikerjakan |
+|---|---|---|
+| Linter (`qmllint`) | Inspektur bangunan yang memeriksa denah | Mencari kesalahan dan praktik buruk |
+| Formatter (`qmlformat`) | Penyunting naskah | Menyeragamkan huruf dan paragraf tanpa mengubah isi |
+| Language server (`qmlls`) | Asisten yang berbisik saat Anda menulis | Membawa diagnostik, format, dan navigasi ke editor |
+| Peringatan compiler/analyzer C++ | Tukang yang menolak memasang sambungan yang pasti bocor | Menangkap kesalahan di sisi C++ |
+
+**3. Sinyal versus derau.** Satu peringatan yang dibiarkan membuat yang kedua terasa wajar, sampai peringatan penting tenggelam. Patokan yang sehat: **nol peringatan** sebagai kondisi bawaan, dan pengecualian hanya dengan alasan tertulis.
+
+**4. Linter hanya sebaik informasi tipenya.** Dokumentasi menyatakan `qmllint` butuh informasi tipe dari modul QML di *import path*. Tanpa itu, ia buta dan memberi banyak peringatan palsu (*false positive*).
+
+**5. Tidak ada alat yang sempurna.** Akan ada false positive (alarm palsu) dan false negative (bug lolos). Linter melengkapi tes (12.3) dan debugging (12.1), tidak menggantikannya.
+
+**6. Alat analisis adalah pembaca kode asing.** Dokumentasi `qmllint` dan `qmlformat` menyarankan menjalankannya di sandbox atau kontainer bila memeriksa kode yang tidak tepercaya, misalnya di CI publik. Pembahasannya ada di 12.2.1 dan 12.2.4.
+
+## C. Persiapan lab (Arch Linux)
+
+Kita melanjutkan proyek `debug-lab` dari Modul 12.1.
+
+```bash
+cd debug-lab
+pacman -Ql qt6-declarative | grep -E 'bin/(qmllint|qmlformat|qmlls)'
+export QTBIN=/usr/lib/qt6/bin        # sesuaikan dengan keluaran perintah di atas
+"$QTBIN/qmllint" --help | head -40
+```
+
+**Bedah:**
+- `pacman -Ql qt6-declarative` mencantumkan semua berkas milik paket terpasang.
+- `| grep -E 'bin/(...)'` menyaring baris yang memuat nama alat. `-E` mengaktifkan regex yang mendukung pilihan `(a|b|c)`.
+- `export QTBIN=...` menyimpan folder alat Qt di variabel, supaya skrip tidak menuliskan path berulang. Pada Arch alat-alat ini biasanya di `/usr/lib/qt6/bin/`, tidak semuanya ada di PATH. Di `/usr/bin` hanya ada beberapa tautan seperti `qml6`, `qmlls6`, dan `qmlpreview6`.
+- `"$QTBIN/qmllint" --help | head -40` memanggil `qmllint` dengan path lengkap dan menampilkan 40 baris pertama bantuannya. Tanda kutip melindungi dari spasi di path.
+
+**Langkah 1: daftarkan berkas baru.** Ubah `qt_add_qml_module` di `CMakeLists.txt`:
+
+```cmake
+qt_add_qml_module(debuglab
+    URI DebugLab
+    VERSION 1.0
+    QML_FILES Main.qml Panel.qml
+)
+```
+
+`QML_FILES Main.qml Panel.qml` adalah daftar berkas QML modul. Setiap berkas di sini dikompilasi, dimasukkan ke resource, dan **di-lint** oleh target `debuglab_qmllint`.
+
+**Langkah 2: buat `Panel.qml` (cacat disengaja):**
+
+```qml
+import QtQuick
+import QtQuick.Controls
+
+Item {
+    id: root
+    width: 200
+    height: 100
+
+    property int jumlah: 0
+
+    Rectangle {
+        anchors.fill: parent
+        colour: "steelblue"
+
+        Item {
+            id: dalam
+            property int total: jumlah * 2
+            onKlikBaru: console.log("halo")
+        }
+    }
+
+    function tambah() {
+        if (jumlah = 5)
+            return
+        jumlah++
+    }
+}
+```
+
+**Bedah baris yang bermasalah:**
+- `import QtQuick.Controls`: diimpor tetapi tidak ada satu pun tipenya yang dipakai.
+- `colour:`: salah ketik, properti `Rectangle` yang benar adalah `color`.
+- `property int total: jumlah * 2`: `jumlah` milik `root`, tetapi ditulis dari dalam `Item` lain **tanpa menyebut `root`**.
+- `onKlikBaru:`: handler memakai pola `on` + nama signal berawalan kapital, tetapi tidak ada signal `klikBaru`.
+- `if (jumlah = 5)`: satu tanda `=` berarti **memberi nilai**, bukan membandingkan (itu `===`).
+
+**Langkah 3: buat `Scratch.qml`** (tidak didaftarkan ke CMake, hanya untuk uji lepas):
+
+```qml
+import QtQuick
+import QtQuick.Kontrol
+
+Item {
+    Gambar { }
+}
+```
+
+Modul `QtQuick.Kontrol` dan tipe `Gambar` tidak ada. Berkas ini akan kita pakai di 12.2.1 dan 12.2.2.
+
+Bangun dulu supaya informasi modul tersedia:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+```
+
+Build mungkin mencetak peringatan dari compiler QML (Modul 11.5). Itu wajar untuk berkas yang sengaja cacat.
+
+---
+
+## 12.2.1 `qmllint` dan kategori peringatan
+
+> *Inspektur terbaik tak pernah lelah dan tak pernah sungkan.*
+
+**Konsep.** `qmllint` membaca berkas QML, memahami strukturnya, mencocokkannya dengan informasi tipe dari modul di import path, lalu memeriksanya per kategori.
+
+```
+ Panel.qml ─▶ [parser: sintaks] ─▶ [resolusi tipe: import path -I, qmldir, *.qmltypes]
+                                            │
+                                            ▼
+                               [pemeriksa per kategori]
+              unqualified · unused-imports · missing-property · ...
+                                            │
+                       tingkat: info │ warning │ error │ disable
+                       (CLI menimpa .qmllint.ini, yang menimpa bawaan)
+                                            ▼
+                         teks ke layar / --json  +  exit code
+```
+
+**Menjalankan dan membaca keluaran:**
+
+```bash
+"$QTBIN/qmllint" Panel.qml
+echo "exit=$?"
+```
+
+Bentuk keluarannya kurang lebih seperti ini (kata-kata persisnya bisa berbeda antar versi):
+
+```
+Info:    Panel.qml:2:1:   ... [unused-imports]
+Warning: Panel.qml:13:9:  ... "colour" ... [missing-property]
+Warning: Panel.qml:17:30: ... [unqualified]
+Warning: Panel.qml:18:13: ... "onKlikBaru" ... [unqualified]
+Warning: Panel.qml:23:13: ... [assignment-in-condition]
+```
+
+**Bedah per bagian:**
+- `Info:` / `Warning:` / `Error:` adalah tingkat keparahan.
+- `Panel.qml:13:9:` adalah berkas, baris, dan kolom.
+- `[missing-property]` di ujung adalah **label kategori**, kunci untuk mematikan atau mengubah tingkat peringatan itu.
+- `echo "exit=$?"` mencetak exit code perintah terakhir. `0` berarti lolos.
+
+**Tingkat dan exit code.** Ada empat tingkat: `info`, `warning`, `error`, dan `disable`. Menurut dokumentasi 6.12:
+- Peringatan `info` (misalnya import tak terpakai) tidak pernah memengaruhi exit code.
+- Exit code menjadi non-nol bila jumlah peringatan melebihi batas `--max-warnings`.
+- Untuk CI yang ketat, tetapkan `--max-warnings 0` secara eksplisit, lalu buktikan perilakunya di mesin Anda dengan `echo $?`.
+
+**Mengubah tingkat lewat baris perintah:**
+
+```bash
+"$QTBIN/qmllint" --unused-imports=error --deprecated=disable Panel.qml
+```
+
+- `--unused-imports=error` menaikkan import tak terpakai dari *info* menjadi *error*.
+- `--deprecated=disable` mematikan peringatan penggunaan API usang.
+- Nama opsi sama dengan label kategori. `qmllint --help` mendaftarkan semuanya.
+
+**Mengubah tingkat secara permanen: `.qmllint.ini`.** `qmllint` mencari berkas ini di folder berkas yang di-lint, lalu naik ke folder induk. Opsi baris perintah mengalahkan isinya, dan `--ignore-settings` mengabaikannya. Contoh profil ketat untuk proyek lab:
+
+```ini
+[General]
+MaxWarnings=0
+
+[Warnings]
+UnqualifiedAccess=error
+UnusedImports=warning
+MissingProperty=error
+UnresolvedType=error
+AssignmentInCondition=error
+```
+
+**Bedah:**
+- `[General]` memuat pengaturan umum. `MaxWarnings=0` artinya nol toleransi.
+- `[Warnings]` memuat tingkat tiap kategori. Nilai yang sah: `info`, `warning`, `error`, `disable`.
+- Nama kunci di berkas ini **tidak selalu sama** dengan label di pesan. Contohnya label `[unqualified]` menjadi kunci `UnqualifiedAccess`. Sumber kebenarannya adalah hasil `qmllint --write-defaults`, yang menulis berkas lengkap berisi semua kategori. Anggap perintah itu menimpa berkas lama, jadi cadangkan dulu.
+
+**Perbaikan otomatis (*fix-it*).** Sebagian peringatan datang dengan saran perbaikan yang bisa diterapkan:
+
+```bash
+git status                     # pastikan pohon kerja bersih
+"$QTBIN/qmllint" --only-explicit-categories --ignore-settings \
+    --unqualified=warning --fix --dry-run Panel.qml
+```
+
+**Bedah:**
+- `--only-explicit-categories` hanya mengaktifkan kategori yang disebut eksplisit.
+- `--ignore-settings` mengabaikan `.qmllint.ini`.
+- `--unqualified=warning` adalah satu-satunya kategori yang kita minta.
+- `--fix` menerapkan perbaikan, dan `--dry-run` hanya memperlihatkan hasilnya tanpa mengubah berkas.
+- Buang `--dry-run` setelah yakin. Dokumentasi menyarankan memecah perubahan besar per kategori atau per sekelompok berkas.
+
+**Mematikan peringatan di tempat, dengan alasan:**
+
+```qml
+Item {
+    property string foo
+    Item {
+        // Disengaja: nilai dibaca dari scope luar (kompatibilitas lama).
+        property string bar: foo // qmllint disable unqualified
+    }
+}
+```
+
+- `// qmllint disable unqualified` di akhir baris mematikan satu kategori untuk satu baris.
+- Blok: baris `// qmllint disable <kategori>` lalu `// qmllint enable <kategori>`.
+- **Selalu sebut kategorinya.** Dokumentasi menyarankan itu dibanding mematikan semua peringatan.
+- Semua komentar satu baris yang diawali `qmllint` dianggap direktif, jadi jangan memulai komentar biasa dengan kata itu. Direktif yang salah ejaan dilaporkan oleh kategori `invalid-lint-directive`.
+
+**Menandai komponen atau properti usang sendiri:**
+
+```qml
+@Deprecated { reason: "Gunakan NewCustomText" }
+Text {
+    @Deprecated { reason: "Gunakan newProperty" }
+    property int oldProperty
+    property int newProperty
+}
+```
+
+Setiap pemakai tipe atau properti itu akan dapat peringatan `[deprecated]` beserta alasannya. Ini cara resmi memensiunkan API internal tanpa merusak pemakai.
+
+**Keluaran mesin: `--json`.**
+
+```bash
+"$QTBIN/qmllint" --json - Panel.qml | jq .
+```
+
+- `--json -` menulis JSON ke stdout. Nama berkas biasa menulis ke berkas itu.
+- `| jq .` mencetak JSON dengan rapi. `jq` adalah pengolah JSON baris perintah (`sudo pacman -S jq`).
+- Dokumentasi hanya menyebut isinya mencakup pesan, lokasi, dan tingkat keparahan. **Skema persisnya tidak dirinci**, jadi periksa dulu dengan `jq .` sebelum membuat skrip yang bergantung pada nama kuncinya.
+
+**Pengecualian terarah untuk context property: `.contextProperties.ini`** (di folder sumber proyek):
+
+```ini
+[General]
+disableUnqualifiedAccess = "myContextProperty1,myContextProperty2"
+warnOnUsage = "myContextProperty3"
+disableHeuristic = false
+```
+
+- `disableUnqualifiedAccess` mematikan peringatan akses tanpa kualifikasi **hanya** untuk nama-nama itu, lebih halus daripada mematikan `unqualified` seluruhnya.
+- `warnOnUsage` malah memberi peringatan setiap kali nama itu dipakai (cocok untuk memburu sisa context property lama).
+
+**Kategori compiler.** Kategori `compiler` (kunci `CompilerWarnings`) memperingatkan kode yang tidak bisa dikompilasi oleh `qmlsc` (Modul 11.5). Kategori ini **mati secara bawaan**. Nyalakan dengan `--compiler warning` atau lewat berkas pengaturan.
+
+**Informasi tipe: `-I`.** Direktori kerja dan import path bawaan Qt sudah dipakai otomatis. Bila proyek Anda punya tipe C++ terdaftar, tambahkan folder build-nya:
+
+```bash
+"$QTBIN/qmllint" -I build Main.qml
+```
+
+Karena itulah target CMake `all_qmllint` lebih praktis: ia mengisi import path yang benar untuk Anda.
+
+**Linting kode asing dalam sandbox** (pola dasar dengan bubblewrap; sesuaikan bila ada pustaka yang tak ditemukan):
+
+```bash
+sudo pacman -S --needed bubblewrap
+bwrap --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 \
+      --symlink usr/bin /bin --proc /proc --dev /dev --tmpfs /tmp \
+      --unshare-all --die-with-parent \
+      --ro-bind "$PWD" /work --chdir /work \
+      /usr/lib/qt6/bin/qmllint Scratch.qml
+```
+
+**Bedah:**
+- `--ro-bind /usr /usr` memasang `/usr` **hanya-baca** di dalam sandbox.
+- `--symlink ...` membuat tautan `/lib`, `/lib64`, `/bin` seperti pada Arch.
+- `--proc`, `--dev`, `--tmpfs /tmp` memberi `/proc`, `/dev`, dan `/tmp` minimal.
+- `--unshare-all` memutus namespace (termasuk jaringan), dan `--die-with-parent` mematikan sandbox bila induknya mati.
+- `--ro-bind "$PWD" /work --chdir /work` memberi kode yang diperiksa **hanya-baca** di `/work`.
+
+**Pilihan lain untuk tujuan yang sama:**
+
+| Opsi | Tujuan |
+|---|---|
+| `qmllint berkas.qml` | Pemeriksaan cepat satu berkas |
+| `cmake --build build --target all_qmllint` | Seluruh proyek dengan import path yang benar |
+| `qmllint --json - ...` | Integrasi skrip dan CI |
+| `qmllint --fix --dry-run ...` | Pratinjau perbaikan otomatis |
+| `qmlls` (12.2.4) | Umpan balik waktu nyata di editor |
+
+---
+
+## 12.2.2 Peringatan paling sering
+
+> *Mengenal kesalahan umum berarti mengenal peta ranjau.*
+
+**Peta kategori (dipilih dari katalog resmi):**
+
+| Kelompok | Label contoh | Arti ringkas |
+|---|---|---|
+| Tipe dan impor | `import`, `unresolved-type`, `missing-type`, `unused-imports`, `duplicate-import` | Modul tak ditemukan, tipe tak dikenal, import berlebih |
+| Properti dan binding | `missing-property`, `read-only-property`, `required`, `duplicate-property-binding`, `incompatible-type`, `alias-cycle`, `stale-property-read` | Salah ketik, menulis properti read-only, `required` belum diisi, tipe tak cocok |
+| Lingkup dan sinyal | `unqualified`, `signal-handler-parameters`, `signal-handler-name-clash`, `access-singleton-via-object`, `context-properties`, `shadow`, `id-shadows-member` | Dari mana nama berasal, kecocokan handler |
+| Kualitas JavaScript | `assignment-in-condition`, `equality-type-coercion`, `with`, `eval`, `unreachable-code`, `var-used-before-declaration`, `unterminated-case`, `use-proper-function` | Jebakan bahasa |
+| Deprecation | `deprecated` | API yang ditandai usang |
+| Plugin Qt Quick | berawalan `Quick.` | Aturan khusus Qt Quick (anchors, layout, warna, dan seterusnya) |
+| Compiler | `compiler` | Kode yang tak bisa dikompilasi `qmlsc` (mati bawaan) |
+
+Daftar lengkap dengan halaman penjelasan tiap kategori ada di katalog resmi (lihat Referensi).
+
+**Perbaikan untuk berkas lab, satu per satu:**
+
+**(a) `[unused-imports]`.** Hapus `import QtQuick.Controls`. Bawaannya hanya info. Naikkan ke warning atau error di `.qmllint.ini` bila ingin ditegakkan.
+
+**(b) `[missing-property]`.** Ganti `colour` menjadi `color`. Kegagalan seperti ini di runtime hanya muncul sebagai pesan `Cannot assign to non-existent property` saat objek dibuat (12.1.2). Linter menangkapnya tanpa menjalankan apa pun.
+
+**(c) `[assignment-in-condition]`.** Ganti ke perbandingan:
+
+```qml
+function tambah() {
+    if (jumlah === 5)       // === membandingkan nilai DAN tipe
+        return
+    jumlah++
+}
+```
+
+`=` memberi nilai (hasil kondisi selalu "benar" untuk angka bukan nol), `==` membandingkan dengan konversi tipe diam-diam, `===` membandingkan tegas. Gunakan `===` kecuali Anda punya alasan kuat.
+
+**(d) `[unqualified]` pada binding.** Ini kategori yang paling sering muncul. Dokumentasi menyebut alasannya: kode jadi lebih sulit dibaca dan **menghambat performa**. Ada tiga cara memperbaikinya:
+
+```qml
+// Cara A: sebut id pemiliknya
+Item {
+    id: dalam
+    property int total: root.jumlah * 2
+}
+```
+
+```qml
+// Cara B: jadikan kebutuhan itu eksplisit lewat required property
+// Counter.qml
+import QtQuick
+Item {
+    required property int jumlah          // pemakai WAJIB mengisi
+    property int total: jumlah * 2        // milik sendiri: aman
+}
+// pemakaian di Panel.qml
+Counter { jumlah: root.jumlah }
+```
+
+```qml
+// Cara C: terima nilai lewat properti biasa lalu ikat dari luar
+Item {
+    property int jumlahLuar: 0
+    property int total: jumlahLuar * 2
+}
+// pemakaian
+Item { jumlahLuar: root.jumlah }
+```
+
+Panduan penulisan Qt menyatakan `required property` lebih baik daripada akses tanpa kualifikasi karena lebih cepat dan memungkinkan manusia maupun alat menalar tipe properti dari luar.
+
+**(e) `[unqualified]` pada handler yang tak punya signal.** Hapus `onKlikBaru` atau deklarasikan signalnya:
+
+```qml
+Item {
+    id: dalam
+    signal klikBaru
+    onKlikBaru: console.log("halo")
+}
+```
+
+Aturan nama: `onHelloWorld` menangani signal `helloWorld`.
+
+**(f) Variasi ketiga `[unqualified]`: scope attached/grouped tak dikenal.** Contohnya `Item.helloAttached: 44`. Tipe attached atau grouped yang tak ditemukan dapat membuat komponen tak terbentuk (menjadi `null`) di runtime. Penyebabnya biasanya salah ketik atau modul tak terpasang.
+
+**(g) Variasi keempat: handler implisit di `Connections` (usang).**
+
+```qml
+// Usang
+Connections {
+    target: root
+    onMyIntChanged: console.log("baru", myInt)
+}
+// Dianjurkan
+Connections {
+    target: root
+    function onMyIntChanged() { console.log("baru", myInt) }
+}
+```
+
+**(h) Tipe tidak dikenal dan import gagal (`Scratch.qml`).**
+
+```bash
+"$QTBIN/qmllint" Scratch.qml
+```
+
+Anda akan melihat label `[import]` (modul tidak ditemukan) dan `[unresolved-type]` (tipe tak dikenal). Penyebab dan solusinya:
+
+| Penyebab | Solusi |
+|---|---|
+| Salah ketik nama modul atau tipe | Perbaiki ejaan |
+| Modul belum terpasang | Pasang paket Qt yang sesuai (Arch: `pacman -Ss qt6-`) |
+| Modul proyek sendiri belum dibangun | `cmake --build build` dulu |
+| Import path tak diketahui alat | Tambahkan `-I <folder>` |
+
+Satu kesalahan import dapat memicu banyak peringatan turunan. Perbaiki **yang pertama** dulu, lalu jalankan ulang.
+
+---
+
+## 12.2.3 `qmlformat`
+
+> *Gaya yang seragam membebaskan pikiran untuk hal yang penting.*
+
+**Konsep.** `qmlformat` menulis ulang berkas QML sesuai konvensi penulisan QML. Hasilnya diff yang lebih kecil, review yang berfokus pada logika, dan tidak ada perdebatan soal spasi.
+
+**Perilaku dasar:**
+- Tanpa opsi, hasil dicetak ke **stdout** dan berkas asli tidak disentuh.
+- Dengan `-i` (`--inplace`) berkas ditimpa.
+
+**Contoh berkas berantakan `Messy.qml`:**
+
+```qml
+import QtQuick
+Item{
+id:root; width:100
+    property int a:1
+        Rectangle{color:"red";width:10;height:10}
+function f(){return a+1}
+}
+```
+
+```bash
+"$QTBIN/qmlformat" Messy.qml
+```
+
+Hasilnya kurang lebih (spasi dan baris kosong bisa sedikit berbeda antar versi):
+
+```qml
+import QtQuick
+
+Item {
+    id: root
+    width: 100
+    property int a: 1
+    Rectangle {
+        color: "red"
+        width: 10
+        height: 10
+    }
+    function f() {
+        return a + 1;
+    }
+}
+```
+
+**Yang berubah:** spasi di sekitar `{` dan `:`, satu pengikatan per baris, indentasi seragam, dan titik koma pada pernyataan JavaScript (bawaannya `always`). **Urutan atribut tetap**, kecuali Anda meminta pengurutan.
+
+**Opsi penting** (dari daftar resmi):
+
+| Opsi | Kunci di `.qmlformat.ini` | Bawaan | Tujuan |
+|---|---|---|---|
+| `-i`, `--inplace` | n/a | mati | Tulis ke berkas, bukan stdout |
+| `-F <berkas>` | n/a | n/a | Format semua berkas yang tercantum dalam daftar |
+| `-w`, `--indent-width` | `IndentWidth` | 4 | Lebar indentasi |
+| `-t`, `--tabs` | `UseTabs` | mati | Pakai tab |
+| `-W`, `--column-width` | `MaxColumnWidth` | -1 (tanpa pemotongan) | Potong baris panjang |
+| `-n`, `--normalize` | `NormalizeOrder` | mati | Urutkan atribut sesuai pedoman |
+| `--group-attributes-together` | `GroupAttributesTogether` | mati | Kelompokkan atribut tanpa mengurutkan nama |
+| `--objects-spacing`, `--functions-spacing` | `ObjectsSpacing`, `FunctionsSpacing` | mati | Baris kosong antar objek dan fungsi (butuh `-n` atau `--group-attributes-together`) |
+| `-S`, `--sort-imports` | `SortImports` | mati | Urutkan import (bisa mengubah makna bila satu nama ada di beberapa modul) |
+| `--semicolon-rule` | `SemicolonRule` | `always` | `always` atau `essential` (buang titik koma yang tak perlu) |
+| `--write-defaults` | n/a | n/a | Tulis `.qmlformat.ini` default (**menimpa** yang lama) |
+| `--output-options` | n/a | n/a | Cetak semua opsi, nilai bawaan, dan petunjuk nilainya |
+| `--ignore-settings` | n/a | n/a | Abaikan berkas pengaturan |
+
+**Urutan "normalize" mengikuti pedoman.** Pedoman Qt menyusun atribut objek dalam urutan: `id`, deklarasi properti, deklarasi signal, fungsi JavaScript, properti objek, lalu objek anak. Opsi `-n` menyusun berkas Anda ke pola itu dan mengurutkan properti, signal, dan fungsi menurut nama. Urutan objek anak di dalam sebuah objek tidak berubah (penting karena memengaruhi urutan tumpuk `z`). Opsi `--group-attributes-together` hanya mengelompokkan tanpa mengurutkan, dan mengalahkan `-n` bila keduanya dipakai.
+
+**Berkas pengaturan.** Taruh `.qmlformat.ini` di proyek atau folder induknya. Hasilkan contoh dengan `--write-defaults`. Kunci-kuncinya sama dengan kolom di tabel di atas. Bentuk yang saya perkirakan (verifikasi dengan `--write-defaults`):
+
+```ini
+[General]
+IndentWidth=4
+GroupAttributesTogether=true
+ObjectsSpacing=true
+FunctionsSpacing=true
+SemicolonRule=essential
+```
+
+**Memformat banyak berkas:**
+
+```bash
+git ls-files -z -- '*.qml' | xargs -0 "$QTBIN/qmlformat" -i
+```
+
+**Bedah:**
+- `git ls-files -z -- '*.qml'` mendaftar berkas QML yang dilacak git, dipisah karakter NUL (`-z`) supaya nama berspasi aman.
+- `| xargs -0` membaca daftar NUL itu dan memanggil `qmlformat -i` dengan berkas-berkas tersebut.
+
+Alternatif: simpan daftar nama di `FileList.txt` lalu jalankan `qmlformat -F FileList.txt`. Opsi `-F` memformat **di tempat** dan mengabaikan argumen posisi. Entri yang tak valid dilaporkan, sisanya tetap diproses.
+
+**Memeriksa format tanpa mengubah (karena tidak ada `--check`):**
+
+```bash
+# Cara 1: bandingkan keluaran dengan berkas aslinya
+"$QTBIN/qmlformat" Main.qml | diff -u Main.qml - && echo rapi || echo "perlu diformat"
+
+# Cara 2: format di tempat lalu cek apakah git melihat perubahan
+git ls-files -z -- '*.qml' | xargs -0 "$QTBIN/qmlformat" -i
+git diff --exit-code    # exit 0 = sudah rapi, 1 = ada yang berubah
+```
+
+- `diff -u A -` membandingkan berkas A dengan stdin (`-`). Hasil `0` berarti identik.
+- Cara 2 lebih ringkas di CI, tetapi memodifikasi pohon kerja (jalankan di salinan bersih).
+
+**Melindungi bagian yang sengaja disusun tangan:**
+
+```qml
+// qmlformat off
+property var matriks: [
+    1, 0, 0,
+    0, 1, 0,
+    0, 0, 1
+]
+// qmlformat on
+```
+
+- Direktif harus berdiri sendiri di satu baris, dan tidak boleh bersarang.
+- Direktif **diabaikan** pada mode normalisasi, saat `sortImports` aktif, atau saat opsi lain yang menyusun ulang dokumen dipakai. Dalam kasus itu format selalu diterapkan.
+
+**Jebakan tim: diff raksasa saat pertama kali memformat.** Lakukan sekali dalam commit tersendiri yang hanya berisi format, lalu catat hash-nya agar `git blame` tidak menyalahkan commit format:
+
+```bash
+git commit -am "format: qmlformat seluruh proyek"
+git rev-parse HEAD >> .git-blame-ignore-revs
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
+
+**Pilihan lain untuk tujuan yang sama:**
+
+| Opsi | Tujuan |
+|---|---|
+| `qmlformat berkas.qml` | Pratinjau di stdout |
+| `qmlformat -i ...` | Terapkan format |
+| `qmlformat -n ...` | Standardisasi urutan atribut (ubahan besar) |
+| `qmlformat --group-attributes-together ...` | Urutan lebih ringan, tanpa pengurutan nama |
+| Format-on-save lewat `qmlls` (12.2.4) | Otomatis di editor |
+
+---
+
+## 12.2.4 `qmlls` di editor
+
+> *Masukan instan adalah guru yang paling sabar.*
+
+**Konsep.** *Language Server Protocol* (LSP) adalah bahasa bersama antara editor dan server bahasa. Anda mengonfigurasi `qmlls` sekali, lalu editor apa pun yang mendukung LSP mendapat kemampuan yang sama.
+
+```
+ Editor (nvim / helix / ...) ◄── LSP (JSON-RPC) ──► qmlls ──┬─ qmllint   (diagnostik)
+                                                            ├─ qmlformat (format)
+                                                            ├─ info tipe dari build dir
+                                                            └─ [opsional] memicu cmake bila tipe C++ berubah
+```
+
+**Kemampuan** (daftar resmi): melengkapi kode otomatis, menampilkan peringatan qmllint, lompat ke definisi, mencari pemakaian, mengganti nama variabel dan objek, memformat berkas, dan menampilkan petunjuk dokumentasi Qt.
+
+**Lokasi biner di Arch:** `qmlls6` (lihat 12.2.C).
+
+**Memberi tahu `qmlls` letak build dir.** `qmlls` memakai informasi build untuk menemukan modul QML proyek Anda. Pilihan, dari prioritas tertinggi ke terendah:
+1. Notifikasi LSP `$/addBuildDirs` (dipakai klien yang mendukungnya).
+2. Opsi `--build-dir <folder>`.
+3. Variabel lingkungan `QMLLS_BUILD_DIRS`.
+4. Berkas `.qmlls.ini` di root proyek.
+
+Catatan versi: `QT_QML_GENERATE_QMLLS_INI` (yang membuat `.qmlls.ini` otomatis di folder sumber) dinyatakan usang sejak Qt 6.10 tanpa pengganti, dan entri `buildDir`, `docDir`, `importPaths` di `.qmlls.ini` tak lagi wajib sejak 6.10. Untuk Qt di bawah 6.10, berkas yang dihasilkan itu valid hanya untuk konfigurasi saat ini dan sebaiknya diabaikan git:
+
+```
+# .gitignore
+**/.qmlls.ini
+```
+
+Pola `**/` perlu karena berkas itu dibuat di setiap subfolder yang mendefinisikan modul QML.
+
+**Neovim (0.11 ke atas, API `vim.lsp.config`):**
+
+```lua
+vim.lsp.config('qmlls', {
+  cmd = { 'qmlls6' },
+  filetypes = { 'qml', 'qmljs' },
+  root_markers = { '.qmlls.ini', 'CMakeLists.txt', '.git' },
+})
+vim.lsp.enable('qmlls')
+```
+
+**Bedah:**
+- `vim.lsp.config('qmlls', {...})` mendefinisikan konfigurasi server bernama `qmlls`.
+- `cmd` adalah perintah yang dijalankan. Di Arch namanya `qmlls6`.
+- `filetypes` adalah jenis berkas tempat server aktif.
+- `root_markers` adalah berkas penanda akar proyek (folder pertama yang memuat salah satunya).
+- `vim.lsp.enable('qmlls')` mengaktifkannya.
+
+Untuk build dir, cara paling bersih bagi pengguna terminal adalah variabel lingkungan per proyek, misalnya lewat `direnv`:
+
+```bash
+# .envrc  (lalu: direnv allow)
+export QMLLS_BUILD_DIRS="$PWD/build"
+```
+
+Verifikasi: buka `Panel.qml`, lalu `:checkhealth vim.lsp`. Peringatan di editor harus sama dengan keluaran `qmllint`. Bila memakai `nvim-lspconfig` versi lama, konfigurasi setara tersedia lewat `lspconfig.qmlls.setup({ cmd = { 'qmlls6' } })`.
+
+**Helix** (`~/.config/helix/languages.toml`):
+
+```toml
+[language-server.qmlls]
+command = "qmlls6"
+
+[[language]]
+name = "qml"
+language-servers = ["qmlls"]
+```
+
+Periksa dengan `hx --health qml`.
+
+**Editor lain:** Qt Creator (memakai `qmlls` bawaan), VS Code (ekstensi Qt), Emacs (eglot atau lsp-mode), Kate. Semuanya hanya perlu tahu perintahnya dan lokasi build dir.
+
+**Pemicu CMake otomatis dan keamanan.** Dokumentasi menyatakan `qmlls` mencoba membangun ulang modul QML lewat CMake bila kode C++ yang mendefinisikan tipe QML berubah. Matikan dengan:
+- opsi `--no-cmake-calls`,
+- variabel `QMLLS_NO_CMAKE_CALLS`,
+- atau `no-cmake-calls=true` di `.qmlls.ini`.
+
+Pengaturan jumlah proses: `--cmake-jobs N` atau `QMLLS_CMAKE_JOBS`.
+
+**Analisis saya:** CMake dapat menjalankan perintah apa pun yang tertulis di `CMakeLists.txt`. Membuka repositori yang tidak Anda percayai di editor yang `qmlls`-nya boleh memicu CMake sama berisikonya dengan membangun repositori itu. Untuk kode asing, jalankan dengan `--no-cmake-calls`, atau lakukan dalam sandbox (bagian 12.2.1).
+
+**Keterbatasan yang dinyatakan dokumentasi:** `qmlls` masih dalam pengembangan. Ia belum melengkapi kode pada berkas QML yang sedang tidak valid dan belum melengkapi context property. Ia juga dapat memberi peringatan palsu pada proyek qmake atau registrasi tipe imperatif, proyek yang belum dibangun, dan modul yang tak mengikuti pedoman modul QML modern.
+
+**Pilihan lain:**
+
+| Opsi | Tujuan |
+|---|---|
+| Qt Creator | Integrasi paling lengkap, GUI |
+| Neovim atau Helix + `qmlls6` | Alur terminal murni |
+| `QMLLS_BUILD_DIRS` per proyek | Mengganti build dir tanpa menyentuh konfigurasi editor |
+| `--no-cmake-calls` | Mode aman untuk kode asing |
+
+---
+
+## 12.2.5 Analisis statis C++
+
+> *Compiler yang cerewet adalah sahabat yang jujur.*
+
+**Konsep.** Sisi C++ proyek Qt (Fase 10) punya tiga lapis penjaga: peringatan compiler, `clang-tidy`, dan clazy yang paham Qt.
+
+```
+ kode C++ ─▶ compiler (-Wall -Wextra ...)   ─▶ peringatan seketika saat build
+          ─▶ clang-tidy (compile_commands)   ─▶ bug, performa, modernisasi
+          ─▶ clazy (compile_commands/plugin) ─▶ aturan khusus Qt (connect, QString, container)
+```
+
+**Lapis 1: peringatan compiler.** Tambahkan ke `CMakeLists.txt`:
+
+```cmake
+target_compile_options(debuglab PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Wshadow>)
+
+target_compile_definitions(debuglab PRIVATE
+    QT_DISABLE_DEPRECATED_UP_TO=0x060800)
+```
+
+**Bedah:**
+- `$<$<CXX_COMPILER_ID:GNU,Clang>:...>` menerapkan opsi hanya bila compiler adalah GCC atau Clang.
+- `-Wall` dan `-Wextra` menyalakan kumpulan peringatan umum. `-Wpedantic` menegakkan standar bahasa. `-Wshadow` memperingatkan variabel yang menutupi variabel lain.
+- `QT_DISABLE_DEPRECATED_UP_TO=0x060800` menyingkirkan API Qt yang usang sampai 6.8 dari build Anda. Formatnya heksadesimal `0xMMmmpp`, artinya 6.8.0. Akibatnya siapa pun yang menambah pemakaian API usang langsung tahu lewat error kompilasi. Dokumentasi memperingatkan tingkat deprecation harus **konsisten di seluruh biner** supaya tidak ada galat linker.
+- Makro pendamping: `QT_WARN_DEPRECATED_UP_TO` membatasi peringatan usang hanya sampai versi tertentu, berguna saat Anda belum siap menangani semua peringatan sekaligus. `QT_NO_DEPRECATED_WARNINGS` menekan peringatannya.
+
+Opsional lain (periksa dulu efeknya pada kode Anda): `QT_NO_CAST_FROM_ASCII`, `QT_NO_CAST_TO_ASCII` (konversi `QString` implisit jadi galat), `QT_NO_KEYWORDS` (wajib `Q_SIGNALS`/`Q_SLOTS`/`Q_EMIT`), dan `QT_NO_FOREACH`. Semuanya mengubah *cara menulis* kode, jadi aktifkan satu per satu.
+
+**Uji coba.** Tambahkan sementara ke `main.cpp`:
+
+```cpp
+#include <QTimer>
+// ...
+    int tidakDipakai = 42;                                                  // -Wunused-variable
+    QTimer timer;
+    QObject::connect(&timer, SIGNAL(timeout()), &app, SLOT(quit()));        // gaya lama
+```
+
+Bangun ulang: compiler mencetak peringatan `unused variable`. Sisi `connect` string-based akan jadi sasaran clazy di bawah.
+
+**Lapis 2: `clang-tidy` lewat compilation database.**
+
+```bash
+sudo pacman -S --needed clang
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build
+clang-tidy -p build main.cpp --extra-arg=-Wno-unknown-warning-option
+```
+
+**Bedah:**
+- `CMAKE_EXPORT_COMPILE_COMMANDS=ON` membuat `build/compile_commands.json`, daftar perintah kompilasi setiap berkas. Format ini adalah *JSON compilation database* standar alat Clang.
+- Bangun dulu, karena berkas hasil moc dan autogen harus sudah ada agar `#include` terselesaikan.
+- `clang-tidy -p build main.cpp` menganalisis `main.cpp` memakai opsi dari database di folder `build`.
+- `--extra-arg=-Wno-unknown-warning-option` menenangkan Clang jika database memuat flag GCC yang tidak dikenalnya.
+
+Konfigurasi `.clang-tidy` di akar proyek:
+
+```yaml
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-use-override,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: ''
+```
+
+- `-*` mematikan semua pemeriksaan, lalu yang sesudahnya dinyalakan.
+- `bugprone-*` dan `performance-*` menyalakan kelompoknya. Awalan `-` pada `-bugprone-easily-swappable-parameters` mematikan satu pemeriksaan yang berisik.
+- `WarningsAsErrors: ''` berarti tidak ada yang menggagalkan build. Ubah ke `'*'` bila ingin ketat.
+- Cek apakah paket Anda membawa `clang-tidy`: `pacman -Ql clang | grep clang-tidy`.
+
+Opsi integrasi: `-DCMAKE_CXX_CLANG_TIDY=clang-tidy` menjalankannya otomatis pada setiap kompilasi (lebih lambat), atau `run-clang-tidy` (skrip paralel dari paket Clang).
+
+**Lapis 3: clazy (khusus Qt).**
+
+```bash
+sudo pacman -S --needed clazy      # verifikasi: pacman -Si clazy
+clazy-standalone -checks=level1 -p build main.cpp
+```
+
+- `clazy-standalone` berjalan di atas `compile_commands.json` seperti `clang-tidy`, tanpa membangun aplikasi.
+- Pemeriksaan clazy dibagi dalam level: level0 sangat stabil dan hampir tanpa alarm palsu, level1 adalah bawaan dengan sedikit lebih banyak alarm palsu. Tanpa konfigurasi, level0 dan level1 dijalankan.
+- Pilih pemeriksaan lewat `-checks=...` atau variabel `CLAZY_CHECKS`, contohnya `export CLAZY_CHECKS="level0,no-qenums"`.
+- Pada kode uji di atas, clazy menyorot `SIGNAL`/`SLOT` berbasis string (pemeriksaan `old-style-connect`). Perbaikannya:
+
+```cpp
+QObject::connect(&timer, &QTimer::timeout, &app, &QCoreApplication::quit);
+```
+
+Bentuk ini diperiksa **saat kompilasi**: salah nama signal langsung jadi galat, bukan peringatan di runtime.
+
+- Clazy juga bisa dipakai sebagai plugin untuk `clang-tidy`, dengan pemeriksaan yang diawali `clazy-` (misalnya `-checks=clazy-qdatetime-utc`).
+- `export-fixes` menulis saran perbaikan ke berkas YAML untuk diterapkan alat lain.
+
+**Pilihan alat dan tujuannya:**
+
+| Alat | Tujuan | Catatan |
+|---|---|---|
+| `-Wall -Wextra -Wpedantic -Wshadow` | Umpan balik instan saat build | Gratis, selalu nyalakan |
+| `-Werror` | Gagalkan build pada peringatan | Pakai di CI, bukan saat belajar |
+| `clang-tidy` | Bug, performa, modernisasi umum | Butuh `compile_commands.json` |
+| `clazy-standalone` | Aturan khusus Qt | Mulai dari level0 dan level1 |
+| ASan/UBSan (12.1.6) | Bug runtime memori dan UB | Analisis dinamis, melengkapi statis |
+| `cppcheck` | Analisis lain, tanpa Clang | Pilihan tambahan |
+| `gcc -fanalyzer` | Analisis jalur GCC | Dukungan C++ masih terbatas pada banyak versi |
+
+---
+
+## 12.2.6 Integrasi ke build dan hook git
+
+> *Disiplin yang diotomatiskan menjadi kebiasaan tanpa usaha.*
+
+**Konsep.** Aturan yang bergantung pada ingatan manusia akan dilanggar. Satu skrip pemeriksa dijalankan dari tiga tempat: tangan Anda, hook git, dan CI.
+
+```
+        ┌───────────────┐
+ tangan │               │
+ hook ──┼─▶ tools/check.sh ─▶ qmlformat (cek)  ─▶ gagal bila ada diff
+ CI ────┤               │     all_qmllint      ─▶ gagal bila ada peringatan
+        └───────────────┘
+```
+
+**Skrip pemeriksa `tools/check.sh`:**
+
+```bash
+#!/usr/bin/env bash
+# Satu pintu masuk untuk lokal, hook git, dan CI
+set -euo pipefail
+
+QTBIN="${QTBIN:-/usr/lib/qt6/bin}"   # sesuaikan bila Qt Anda di tempat lain
+BUILD="${BUILD:-build}"
+
+cd "$(git rev-parse --show-toplevel)"
+rc=0
+
+echo "==> qmlformat (pemeriksaan)"
+while IFS= read -r -d '' f; do
+    if ! "$QTBIN/qmlformat" "$f" | diff -u --label "$f" --label "$f (rapi)" "$f" -; then
+        rc=1
+    fi
+done < <(git ls-files -z -- '*.qml')
+
+echo "==> qmllint (seluruh modul)"
+cmake --build "$BUILD" --target all_qmllint || rc=1
+
+exit "$rc"
+```
+
+**Bedah kata per kata:**
+- `#!/usr/bin/env bash` memilih interpreter bash.
+- `set -euo pipefail`: `-e` berhenti saat ada perintah gagal, `-u` galat bila memakai variabel yang belum diset, `-o pipefail` menganggap pipa gagal jika salah satu bagiannya gagal.
+- `${QTBIN:-/usr/lib/qt6/bin}` memakai nilai variabel, atau bawaan setelah `:-` bila kosong.
+- `cd "$(git rev-parse --show-toplevel)"` pindah ke akar repo.
+- Loop `while ... read -r -d ''` membaca nama berkas satu per satu dari daftar bertanda NUL, aman untuk nama aneh.
+- Blok `if ! qmlformat ... | diff ...` menandai kegagalan bila format berbeda, sambil mencetak diff yang menunjukkan apa yang perlu diubah.
+- `cmake --build ... --target all_qmllint || rc=1` menjalankan lint seluruh proyek dan menandai gagal bila perlu.
+- `exit "$rc"` mengembalikan 0 (lolos) atau 1 (gagal).
+
+Jadikan `.qmllint.ini` ketat dari 12.2.1 (`MaxWarnings=0`) agar target `all_qmllint` benar-benar menggagalkan pemeriksaan pada peringatan.
+
+**Hook git** (disimpan di repo supaya seluruh tim memakainya):
+
+```bash
+mkdir -p .githooks
+cat > .githooks/pre-commit <<'EOF'
+#!/usr/bin/env bash
+exec "$(git rev-parse --show-toplevel)/tools/check.sh"
+EOF
+chmod +x .githooks/pre-commit tools/check.sh
+git config core.hooksPath .githooks
+```
+
+**Bedah:**
+- `<<'EOF' ... EOF` adalah *here-document*. Tanda kutip tunggal di `'EOF'` mencegah shell menafsirkan isinya.
+- `exec` menggantikan proses hook dengan skrip pemeriksa, sehingga exit code-nya langsung menjadi exit code hook.
+- `chmod +x` membuat berkas dapat dijalankan.
+- `git config core.hooksPath .githooks` memberi tahu git untuk memakai folder itu sebagai folder hook. Pengaturan ini lokal per klon, jadi setiap anggota tim menjalankannya sekali.
+
+**Batasan jujur hook ini:** skrip memeriksa **pohon kerja**, bukan isi yang di-*stage*. Jika Anda mengubah berkas, men-stage sebagian, lalu commit, yang diperiksa bisa berbeda dari yang tercommit. Perbaikannya: jalankan `git stash --keep-index` sebelum dan `git stash pop` sesudah, atau gunakan kerangka seperti `pre-commit` yang menangani hal ini.
+
+**Alternatif: kerangka `pre-commit`** (`.pre-commit-config.yaml`):
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: qmlformat
+        name: qmlformat
+        entry: /usr/lib/qt6/bin/qmlformat -i
+        language: system
+        files: '\.qml$'
+      - id: qmllint
+        name: qmllint
+        entry: /usr/lib/qt6/bin/qmllint --max-warnings 0
+        language: system
+        files: '\.qml$'
+```
+
+Hook `qmlformat -i` yang mengubah berkas membuat commit gagal sekali supaya Anda meninjau dan menambahkan perubahannya.
+
+**CI.** Pakai skrip yang sama:
+
+```bash
+BUILD=build ./tools/check.sh
+```
+
+Dua catatan keamanan untuk CI:
+- Dokumentasi `qmlformat` secara khusus menyebut CI publik sebagai contoh yang perlu sandbox saat memproses kode tidak tepercaya. Untuk kontribusi dari fork, jalankan pemeriksaan di kontainer tanpa rahasia dan tanpa jaringan.
+- Jangan beri akses token atau rahasia ke job yang menjalankan `qmllint`, `qmlformat`, atau build dari kode yang belum diulas.
+
+**Pilihan integrasi dan tujuannya:**
+
+| Opsi | Tujuan |
+|---|---|
+| `cmake --build build --target all_qmllint` | Lint seluruh proyek di build lokal |
+| `tools/check.sh` | Satu definisi pemeriksaan untuk semua tempat |
+| `.githooks/pre-commit` | Menolak commit yang tidak rapi sejak di mesin Anda |
+| `pre-commit` (kerangka) | Hook yang menangani berkas ter-*stage* dengan benar |
+| `--json` + `jq` | Laporan atau anotasi di CI |
+| `.git-blame-ignore-revs` | Melindungi riwayat dari commit format massal |
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| Analisis statis | Memeriksa kode tanpa menjalankannya. Contoh: `qmllint`. |
+| Linter | Alat yang mencari kesalahan dan praktik buruk. |
+| Formatter | Alat yang menyeragamkan tata letak tanpa mengubah makna. |
+| Language server (LSP) | Proses yang menyediakan diagnostik dan navigasi ke editor lewat protokol standar. |
+| Diagnostik | Pesan dari alat, di editor berupa garis bergelombang atau daftar masalah. |
+| Info, warning, error | Tiga tingkat keparahan. Peringatan `info` tak memengaruhi exit code. |
+| Label kategori | Teks `[unqualified]` di akhir pesan. Kunci untuk mengubah atau mematikan peringatan. |
+| Fix-it | Saran perbaikan otomatis yang dapat diterapkan dengan `--fix`. |
+| False positive / negative | Alarm palsu, dan bug yang lolos. |
+| Akses tanpa kualifikasi | Memakai properti objek lain tanpa menyebut `id` pemiliknya. |
+| Required property | Properti yang wajib diisi pemakai. Bila tidak, komponen gagal dibuat. |
+| Import path | Folder tempat QML mencari modul. Dipakai `qmllint` untuk informasi tipe. |
+| Compilation database | `compile_commands.json`, daftar perintah kompilasi setiap berkas. |
+| Normalisasi | Menyusun ulang atribut sesuai pedoman (`qmlformat -n`). |
+| Sandbox | Lingkungan terisolasi untuk menjalankan alat pada kode yang tak dipercaya. |
+| Hook git | Skrip yang dijalankan git pada kejadian tertentu (mis. sebelum commit). |
+| Exit code | Angka yang dikembalikan program: 0 sukses, selain itu gagal. |
+| Baseline nol peringatan | Kebijakan: keadaan bersih adalah kondisi bawaan, bukan target. |
+
+## E. Hubungan dengan modul lain
+
+```
+ Prasyarat                           Modul 12.2                 Lanjutan
+ ─────────                           ──────────                 ────────
+ 8.1 Modul QML, URI, import    ─┐
+ 8.3 Struktur proyek & CMake   ─┤
+ 8.4 Konvensi & linting dasar  ─┼─▶  Analisis Statis &  ───────┬─▶ 12.3 Qt Quick Test
+ 10.x Interop C++ (target      ─┤    Pemformatan               │   (bug yang lolos jadi tes)
+      clang-tidy dan clazy)    ─┤                              └─▶ 12.4 CI, headless, kualitas
+ 11.5 Kompilasi QML (qmlsc)    ─┤
+ 12.1 Debugging QML            ─┘
+```
+
+- **8.4** memperkenalkan konvensi dan linting dasar. Di sini dua-duanya diotomatiskan dan diperketat.
+- **11.5**: kategori `compiler` dan alasan `unqualified` menghambat performa berakar di compiler QML.
+- **12.1**: log menemukan bug yang *sudah terjadi*, lint mencegah yang *belum*.
+- **12.3 dan 12.4**: lint tidak menggantikan tes. `tools/check.sh` menjadi satu langkah di pipeline CI yang dirancang di 12.4.
+
+## F. Sumber referensi
+
+**QML tooling (Qt 6.12)**
+- qmllint: https://doc.qt.io/qt-6/qtqml-tooling-qmllint.html
+- Katalog peringatan qmllint: https://doc.qt.io/qt-6/qmllint-warnings-and-errors.html
+- Peringatan `unqualified`: https://doc.qt.io/qt-6/qmllint-warnings-and-errors-unqualified.html
+- Peringatan `unused-imports`: https://doc.qt.io/qt-6/qmllint-warnings-and-errors-unused-imports.html
+- Peringatan `missing-property`: https://doc.qt.io/qt-6/qmllint-warnings-and-errors-missing-property.html
+- Peringatan `assignment-in-condition`: https://doc.qt.io/qt-6/qmllint-warnings-and-errors-assignment-in-condition.html
+- Peringatan `unresolved-type`: https://doc.qt.io/qt-6/qmllint-warnings-and-errors-unresolved-type.html
+- qmlformat: https://doc.qt.io/qt-6/qtqml-tooling-qmlformat.html
+- QML Language Server: https://doc.qt.io/qt-6/qtqml-tooling-qmlls.html
+- `QT_QML_GENERATE_QMLLS_INI`: https://doc.qt.io/qt-6/cmake-variable-qt-qml-generate-qmlls-ini.html
+- `qt_add_qml_module` (termasuk bagian linting): https://doc.qt.io/qt-6/qt-add-qml-module.html
+- QML Coding Conventions: https://doc.qt.io/qt-6/qml-codingconventions.html
+- QML Script Compiler (`qmlsc`): https://doc.qt.io/qt-6/qtqml-qml-script-compiler.html
+- Type Description Files: https://doc.qt.io/qt-6/qtqml-modules-qmldir.html#type-description-files
+
+**C++ dan Qt**
+- Qt Deprecation Macros: https://doc.qt.io/qt-6/qtdeprecationmarkers.html
+- Makro global Qt (`QT_NO_KEYWORDS`, dll.): https://doc.qt.io/qt-6/qtglobal.html
+- Clazy: https://github.com/KDE/clazy
+- clang-tidy: https://clang.llvm.org/extra/clang-tidy/
+- JSON Compilation Database: https://clang.llvm.org/docs/JSONCompilationDatabase.html
+- `CMAKE_EXPORT_COMPILE_COMMANDS`: https://cmake.org/cmake/help/latest/variable/CMAKE_EXPORT_COMPILE_COMMANDS.html
+- `CMAKE_<LANG>_CLANG_TIDY`: https://cmake.org/cmake/help/latest/variable/CMAKE_LANG_CLANG_TIDY.html
+- Opsi peringatan GCC: https://gcc.gnu.org/onlinedocs/gcc/Warning-Options.html
+- Referensi diagnostik Clang: https://clang.llvm.org/docs/DiagnosticsReference.html
+
+**Editor, git, dan sandbox**
+- Language Server Protocol: https://microsoft.github.io/language-server-protocol/
+- Neovim LSP: https://neovim.io/doc/user/lsp.html
+- Helix, konfigurasi bahasa: https://docs.helix-editor.com/languages.html
+- githooks: https://git-scm.com/docs/githooks
+- `git config` (`core.hooksPath`, `blame.ignoreRevsFile`): https://git-scm.com/docs/git-config
+- pre-commit: https://pre-commit.com
+- bubblewrap: https://github.com/containers/bubblewrap
+- jq: https://github.com/jqlang/jq
+- Arch Wiki, Qt: https://wiki.archlinux.org/title/Qt
+
+Halaman dokumentasi Qt dan clazy di atas sudah saya buka dan periksa saat menyusun materi ini. Sisanya halaman resmi yang stabil. Beri tahu saya bila ada yang berubah atau tak terbuka.
+
+## G. Tips dan praktik terbaik
+
+1. **Satu sumber aturan.** Simpan `.qmllint.ini` dan `.qmlformat.ini` di repo. Jangan mengandalkan pengaturan editor tiap orang.
+2. **Mulai ketat sejak awal.** Menaikkan aturan di proyek kosong murah. Di proyek besar, naikkan per kategori dan per folder.
+3. **Perbaiki akar, bukan gejala.** Satu import yang gagal bisa memunculkan puluhan peringatan turunan.
+4. **Direktif disable harus punya alasan** di komentar sebelahnya dan selalu menyebut kategori.
+5. **Format dulu, ubah logika kemudian.** Jangan campur commit format dengan commit perilaku.
+6. **Bangun sebelum melint.** Alat butuh informasi tipe modul proyek, jadi bangun dulu agar tidak banjir peringatan palsu.
+7. **Tegakkan `required property`** untuk komponen yang bergantung pada data luar, bukan akses tanpa kualifikasi.
+8. **Jaga kecepatan.** Pemeriksaan yang lambat akan dilewati. Hook cukup cepat bila hanya memeriksa yang berubah. Pemeriksaan penuh taruh di CI.
+9. **Perlakukan alat sebagai pembaca kode asing.** Sandbox untuk kode dari luar, dan `--no-cmake-calls` untuk `qmlls` di repo yang tak dipercaya.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Memadamkan peringatan dengan menyembunyikannya (`disable` massal) | Bug sama muncul lagi di runtime | Perbaiki penyebabnya. Bila terpaksa, `// qmllint disable <kategori>` plus alasan |
+| Tidak memperbaiki import sehingga alat tak mengenali tipe | Banjir `unresolved-type` | Perbaiki ejaan atau modul, bangun dulu, tambahkan `-I` |
+| Menjalankan `qmllint` mentah pada proyek bermodul C++ | Peringatan palsu soal tipe sendiri | Gunakan `all_qmllint` atau `-I build` |
+| Mengira `info` menggagalkan CI | CI tetap lolos meski ada import tak terpakai | Naikkan tingkatnya di `.qmllint.ini` |
+| `--write-defaults` menimpa pengaturan | Konfigurasi hilang | Cadangkan dulu atau gunakan git |
+| `--fix` pada pohon kerja kotor | Ubahan tercampur, sulit ditinjau | Bersihkan dulu, pakai `--dry-run`, per kategori |
+| `qmlformat -n` pada proyek besar sekaligus | Diff raksasa | Satu commit format tersendiri + `.git-blame-ignore-revs` |
+| `// qmlformat off` tak berefek | Format tetap diterapkan | Direktif diabaikan pada mode normalisasi dan opsi penyusun ulang |
+| `qmlls` penuh peringatan palsu | Garis merah di mana-mana | Pastikan build dir diberikan dan proyek sudah dibangun |
+| `qmlls` tidak aktif di editor | Tak ada diagnostik | Cek nama biner (`qmlls6` di Arch), jenis berkas, dan `:checkhealth vim.lsp` |
+| `clang-tidy` gagal menemukan header | Galat `file not found` | Bangun dulu agar berkas moc ada, dan gunakan `-p build` |
+| Membuka repo asing di editor ber-`qmlls` | CMake berjalan otomatis | `--no-cmake-calls`, atau sandbox |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): jalankan `all_qmllint` pada proyek latihan dan perbaiki tiga peringatan teratas.**
+
+1. Pastikan `Panel.qml` terdaftar dan proyek sudah dibangun (bagian C).
+2. Jalankan:
+   ```bash
+   cmake --build build --target all_qmllint
+   ```
+   Anda akan melihat lima temuan seperti di 12.2.1 (satu *info*, empat *warning*).
+3. Perbaiki **tiga yang paling atas** di keluaran Anda. Berikut kuncinya:
+
+   | Temuan | Perbaikan |
+   |---|---|
+   | `[missing-property]` | `colour` → `color` |
+   | `[unqualified]` (binding) | `jumlah * 2` → `root.jumlah * 2` |
+   | `[unqualified]` (handler) | Hapus `onKlikBaru` atau deklarasikan `signal klikBaru` |
+   | `[assignment-in-condition]` | `jumlah = 5` → `jumlah === 5` |
+   | `[unused-imports]` | Hapus `import QtQuick.Controls` |
+
+4. Ulangi langkah 2 sampai bersih.
+5. **Bonus 1:** salin profil ketat 12.2.1 ke `.qmllint.ini`, lalu kembalikan satu kesalahan dan pastikan target gagal (`echo $?` setelah `cmake --build ... --target all_qmllint`).
+6. **Bonus 2:** kembalikan `if (jumlah = 5)` dan coba `--fix --dry-run` pada kategori `unqualified` (12.2.1). Perhatikan bahwa `--fix` hanya bekerja untuk peringatan yang punya saran perbaikan.
+7. **Bonus 3:** jalankan `tools/check.sh`, rusak format sebuah berkas, dan lihat ia gagal dengan diff.
+
+**Cek pemahaman: mengapa akses tanpa kualifikasi dipermasalahkan oleh `qmllint`?**
+
+Karena nama yang tidak disertai `id` harus dicari **secara dinamis** menyusuri lingkup di sekitarnya (objek itu sendiri, induk, akar berkas, context). Tiga akibatnya:
+1. **Keterbacaan:** pembaca tidak tahu pemilik properti itu, dan memindahkan komponen atau menambah properti bernama sama di lingkup lain diam-diam mengubah maknanya.
+2. **Alat tak bisa bernalar:** tipe dan asalnya tidak bisa dipastikan secara statis, sehingga lint, `qmlls`, dan compiler QML tak dapat memeriksa atau mengoptimalkannya. Itulah sebabnya dokumentasi menyebut akses ini menghambat performa.
+3. **Kerapuhan:** satu perubahan lingkup bisa merusak binding tanpa peringatan.
+
+Memakai `id.properti` atau `required property` membuat ketergantungan itu **tertulis eksplisit**.
+
+---
+
+Modul 12.2 selesai. **Berikutnya Modul 12.3 — Qt Quick Test** (`TestCase`, `compare`, `verify`, `tryCompare`, simulasi input, `SignalSpy`, `QUICK_TEST_MAIN`, `ctest`).
+
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
 > - **[⬅️ Sebelumnya][sebelumnya]**
