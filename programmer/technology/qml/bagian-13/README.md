@@ -3105,6 +3105,1012 @@ Gunakan `tryCompare` bila nilai yang diperiksa **berubah akibat peristiwa asinkr
 
 Modul 12.3 selesai. Berikutnya **Modul 12.4 — Strategi Pengujian dan Kualitas** (piramida uji, mock dan data uji, uji headless dengan `offscreen`, menangani tes yang tidak stabil, cakupan kode, dan review kode serta definisi selesai).
 
+Dua catatan sebelum mulai. Pertama, **koreksi untuk Modul 12.3**: di daftar referensi, tautan Qt Creator ditulis salah (`doc.qtcreator/...`), dan catatan sesudahnya yang menyuruh Anda memeriksa ejaan tidak perlu. Tautan yang benar adalah https://doc.qt.io/qtcreator/creator-how-to-build-and-run-tests.html. Kedua, ini **modul terakhir Fase 12**: Modul 12.4 — Strategi Pengujian dan Kualitas.
+
+---
+
+# Audit singkat sebelum materi
+
+Hasil pencocokan teks kurikulum Modul 12.4 dengan dokumentasi Qt 6.12, manual CTest (CMake 4.5), dokumentasi gcovr dan Coco, serta bacaan acuan tentang tes dan flakiness.
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan dan prasyarat | 12.4 menyatukan 12.1–12.3 dan bersandar pada Fase 8 (CMake), 9.4 (aksesibilitas), dan 10 (C++). Tidak ada loncatan. | Tidak ada perubahan |
+| 2 | Contoh `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure` | Valid (`--test-dir` butuh CMake ≥ 3.20). Dokumentasi Qt Test menyebut dukungan penuh plugin offscreen saat ini pada X11, dan di mesin tanpa GL perlu juga `QT_QUICK_BACKEND=software`. | **TAMBAHAN** di 12.4.3 |
+| 3 | Tabel lapisan | Benar. "Uji end-to-end terskrip" tidak punya alat bawaan Qt open-source (Squish bersifat komersial). "Manual terarah (Orca)" di Linux sering butuh `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. | **TAMBAHAN** di 12.4.1 |
+| 4 | 12.4.2 Mock dan data uji | QML punya beberapa teknik tiruan: injeksi properti, tipe tiruan, file selector `+mock`, registrasi dari C++. Belum ada data builder dan kontrol waktu. | **TAMBAHAN** |
+| 5 | 12.4.4 Tes tidak stabil | Alat deteksinya belum ada: `ctest --repeat`, `--schedule-random`, label karantina, `QTEST_FATAL_FAIL`. | **TAMBAHAN** |
+| 6 | 12.4.5 Cakupan | Untuk C++ ada alat gratis (gcov, gcovr, lcov, llvm-cov). Untuk QML, alat yang saya temukan hanyalah Qt Coco, yang komersial. | **TAMBAHAN**, dengan matriks skenario sebagai alternatif |
+| 7 | 12.4.6 Review dan definisi selesai | Hanya berupa judul tanpa isi. | Dibangun: checklist, template PR, alur review di terminal |
+| 8 | Latihan "tandai satu uji paling lambat" | CTest hanya melihat per-*registrasi*, bukan per fungsi QML. | **TAMBAHAN**: cara mengukur per fungsi lewat JUnit Qt |
+| 9 | "Tes yang bergantung pada urutan eksekusi" | Benar, dan bisa dibuktikan secara mekanis dengan urutan acak. | Dihubungkan ke 12.4.4 |
+
+---
+
+# Modul 12.4 — Strategi Pengujian dan Kualitas
+
+```
+ 12.1 Debugging [selesai] ─▶ 12.2 Statis [selesai] ─▶ 12.3 Qt Quick Test [selesai] ─▶ ► 12.4 Strategi & Kualitas ◄
+                                                      (MENYUSUN semuanya jadi proses yang berulang)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab
+- **12.4.1** Piramida uji `[+ pemetaan ke alat Qt, label CTest, aksesibilitas manual, anti-pola]`
+- **12.4.2** Mock dan data uji `[+ empat teknik tiruan, data builder, kontrol waktu, file selector]`
+- **12.4.3** Uji headless dengan `offscreen` `[+ backend software, font, kontainer tanpa jaringan, Xvfb]`
+- **12.4.4** Menangani tes yang tidak stabil `[+ taksonomi penyebab, resep deteksi, karantina]`
+- **12.4.5** Cakupan kode `[+ gcov/gcovr, alternatif LLVM dan lcov, QML tanpa alat, mutation check]`
+- **12.4.6** Review kode dan definisi selesai `[+ DoD, checklist peninjau, alur terminal]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Tiga modul sebelumnya memberi *alat*: debugger dan log (12.1), linter dan formatter (12.2), serta kerangka tes (12.3). Modul ini mengubah alat menjadi **proses**:
+- lapisan uji yang seimbang,
+- tiruan dan data yang terkendali,
+- eksekusi tanpa layar yang bisa diulang di mesin mana pun,
+- penanganan tes yang tidak stabil,
+- cakupan sebagai diagnostik,
+- dan kesepakatan manusia: review serta definisi "selesai".
+
+Kualitas bukan hasil upaya heroik menjelang rilis, melainkan hasil kebiasaan kecil yang dijalankan otomatis dan terus-menerus.
+
+## B. Konsep kunci dan filosofi
+
+**1. Umpan balik berlapis.** Semakin cepat bug ketahuan, semakin murah perbaikannya.
+
+```
+ detik       menit              puluhan menit        hari
+  │           │                    │                  │
+ qmlls ─▶ unit+lint ─▶ komponen ─▶ integrasi/CI ─▶ pengguna nyata
+ (12.2)    (hook)      (12.3)     (12.4)            (produksi)
+  murah ◄──────────────── biaya & keterlambatan ──────────────▶ mahal
+```
+
+**2. Portofolio, bukan satu jenis tes.** Setiap lapisan membeli jenis keyakinan yang berbeda dengan harga berbeda. Tidak ada satu lapisan yang cukup.
+
+**3. Determinisme dan hermetik.** Tes yang baik tidak bergantung pada jaringan, waktu, urutan, font, atau mesin. Dengan input sama, hasilnya sama.
+
+**4. Tiruan hanya di perbatasan.** Gantilah hal yang lambat atau tak terkendali (jaringan, jam, berkas, perangkat keras, acak), bukan logika Anda sendiri.
+
+**5. Cakupan adalah diagnostik, bukan target.** Angka cakupan menjawab "baris mana yang belum pernah dijalankan", bukan "apakah perilakunya benar".
+
+**6. Kualitas adalah kesepakatan sosial.** Alat menegakkan yang bisa diotomatiskan. Manusia memeriksa desain, risiko, dan kejelasan.
+
+**7. Keamanan rantai kualitas.** Pipeline menjalankan kode. Jalankan di lingkungan terisolasi, tanpa jaringan dan rahasia, terutama untuk kontribusi dari luar.
+
+**Untuk pembaca non-IT:** bayangkan pabrik mobil. Ada pemeriksaan tiap baut (unit), tiap rakitan (komponen), uji jalan beberapa unit (integrasi), dan uji tabrak beberapa mobil saja (E2E), karena uji tabrak mahal dan lambat. Pemeriksa manusia melihat hal yang tak bisa diukur mesin: kenyamanan dan keselamatan nyata.
+
+## C. Persiapan lab
+
+Kita melanjutkan `test-lab` dari Modul 12.3 dan mengatur ulang tes per lapisan:
+
+```bash
+cd test-lab
+mkdir -p tests/unit tests/component tests/mocks
+mv tests/tst_math.qml tests/unit/
+mv tests/tst_kotak.qml tests/tst_appbutton.qml tests/tst_counter.qml tests/tst_input.qml tests/component/
+sed -i 's#"\.\./appkit"#"../../appkit"#' tests/component/tst_*.qml
+```
+
+**Bedah:**
+- `mkdir -p` membuat folder bertingkat sekaligus.
+- `mv` memindahkan berkas ke folder lapisannya: `tst_math.qml` ke `unit/` (logika murni), sisanya ke `component/`.
+- `sed -i 's#A#B#' berkas` mengganti teks `A` menjadi `B` di tempat. Tanda `#` dipakai sebagai pemisah supaya garis miring tidak perlu di-escape. `\.` adalah titik harfiah.
+- Perubahan itu menyesuaikan jalur import karena berkas turun satu tingkat folder.
+
+Di akar `CMakeLists.txt`, tambahkan komponen `Test` (akan dipakai untuk tes C++ di 12.4.5):
+
+```cmake
+find_package(Qt6 6.8 REQUIRED COMPONENTS Qml QuickTest Test)
+```
+
+---
+
+## 12.4.1 Piramida uji
+
+> *Bangunan kokoh berdiri di atas fondasi yang lebar.*
+
+**Konsep.** Piramida uji adalah metafora tentang kelompok tes menurut granularitasnya. Intinya, sebaiknya ada jauh lebih banyak tes unit tingkat rendah daripada tes lingkup luas yang berjalan lewat GUI. Alasannya: tes end-to-end lewat UI cenderung rapuh, mahal ditulis, dan memakan waktu, serta lebih rentan terhadap nondeterminisme yang merusak kepercayaan terhadapnya.
+
+```
+              ╱╲
+             ╱E2E╲            sedikit: aplikasi utuh, lambat, rapuh
+            ╱──────╲
+           ╱Integrasi╲        beberapa: backend nyata + UI bersama
+          ╱───────────╲
+         ╱  Komponen   ╲      cukup: satu komponen QML + input simulasi
+        ╱───────────────╲
+       ╱  Unit (C++, JS) ╲    banyak: logika murni, ms per tes
+      ╱───────────────────╲
+     [ Statis: qmllint · qmlformat · -Wall · clazy ]   ← fondasi paling lebar dan murah
+     [ Manual terarah: aksesibilitas, lintas platform ] ← atap kecil yang tak bisa diotomatiskan
+```
+
+**Pemetaan ke proyek Qt:**
+
+| Lapisan | Contoh di lab | Alat | Label CTest |
+|---|---|---|---|
+| Statis | Semua berkas | `qmllint`, `qmlformat`, `-Wall`, clazy (12.2) | n/a |
+| Unit | `hitungDiskon` (C++), fungsi JS murni (`tst_math.qml`) | Qt Test, `qmltestrunner` | `unit` |
+| Komponen | `AppButton`, `Kotak`, `Counter`, `PesanView` + tiruan | Qt Quick Test (12.3) | `component` |
+| Integrasi | Backend nyata + view bersama | Qt Quick Test dengan setup C++ | `integration` |
+| E2E | Memuat `Main.qml` utuh dan menjalankan alur penting | Qt Test + `QQmlApplicationEngine`, atau Squish (komersial) | `e2e` |
+| Manual terarah | Aksesibilitas, tampilan lintas platform | Daftar periksa, Orca | n/a |
+
+**Aturan praktis: uji di lapisan terendah yang bisa menangkap bug itu.** Bug logika diskon tidak perlu E2E. Cukup satu tes unit. Bug "tombol tak merespons klik" butuh lapisan komponen, bukan unit.
+
+**Perbandingan kasar** seperti 70/20/10 hanyalah titik awal, bukan hukum. Yang penting arahnya: lebar di bawah, sempit di atas.
+
+**Anti-pola:**
+- **Kerucut es krim:** banyak tes manual dan E2E, sedikit unit. Lambat, rapuh, mahal.
+- **Jam pasir:** unit dan E2E ada, tetapi lapisan komponen kosong. Bug antarmuka baru ketahuan di E2E yang lambat.
+
+**Mendaftarkan lapisan ke CTest.** Ganti blok `add_test` dan `set_tests_properties` dari Modul 12.3.6 di `tests/CMakeLists.txt` dengan ini:
+
+```cmake
+qt_add_executable(tst_appkit tst_main.cpp)
+
+target_compile_definitions(tst_appkit PRIVATE
+    QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+target_link_libraries(tst_appkit PRIVATE Qt6::QuickTest Qt6::Qml)
+
+function(add_qml_suite name subdir label)
+    add_test(NAME ${name}
+        COMMAND tst_appkit -input ${CMAKE_CURRENT_SOURCE_DIR}/${subdir})
+    set_tests_properties(${name} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+        TIMEOUT 120
+        LABELS "${label}")
+endfunction()
+
+add_qml_suite(qml_unit      unit      unit)
+add_qml_suite(qml_component component component)
+```
+
+**Bedah kata per kata:**
+- `function(add_qml_suite name subdir label) ... endfunction()` mendefinisikan fungsi CMake dengan tiga parameter. `${name}` dan seterusnya adalah nilai parameternya.
+- `COMMAND tst_appkit -input <folder>` menjalankan **executable yang sama** tetapi dengan folder tes berbeda. Opsi `-input` menimpa folder bawaan.
+- `ENVIRONMENT "A=1;B=2"` menetapkan beberapa variabel lingkungan untuk tes itu. Arti kedua variabel itu dibahas di 12.4.3.
+- `LABELS "${label}"` memberi label agar tes bisa disaring.
+- Baris `add_qml_suite(...)` mendaftarkan satu suite per lapisan. Saat proyek Anda punya backend nyata, tambahkan satu baris `add_qml_suite(qml_integration integration integration)`.
+
+**Menjalankan per lapisan:**
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build -N                 # daftar tes tanpa menjalankan
+ctest --test-dir build --print-labels     # daftar label
+ctest --test-dir build -L unit --output-on-failure
+ctest --test-dir build -L component --output-on-failure
+ctest --test-dir build -LE e2e            # semua kecuali label e2e
+```
+
+**Bedah:** `-N` hanya mendaftar. `-L <regex>` menyertakan tes yang labelnya cocok. `-LE <regex>` mengecualikan. Dua opsi terakhir berguna: tes cepat dijalankan terus-menerus, tes lambat di CI saja.
+
+**Lapisan manual terarah: aksesibilitas dengan Orca.** Otomatisasi tak bisa menggantikan telinga manusia. Cara cepat di Linux:
+1. Pastikan aplikasi tampil pada daftar aplikasi aksesibel (`orca -l`). Qt mengaktifkan jembatan AT-SPI berdasarkan status bus aksesibilitas, dan jika tidak terdeteksi, variabel `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` memaksanya. Dalam satu laporan bug Debian, mengekspor variabel itu sebelum menjalankan aplikasi membuat aplikasi tersebut muncul pada keluaran `orca -l`.
+2. Hati-hati: pengelola Qt dan Debian membahas bahwa menyalakannya selalu membawa dampak performa yang besar, sehingga tidak dianjurkan sebagai pengaturan global. Pakai hanya saat menguji.
+3. Panduan lama menyebut `QT_ACCESSIBILITY=1`. Komentar di pelacak bug Gentoo menyatakan variabel itu sudah dihapus sejak 2011.
+4. Gunakan daftar periksa: urutan Tab masuk akal, setiap kontrol punya `Accessible.name` dan peran, kontras cukup, semua fungsi bisa dijalankan dari keyboard (Modul 9.4 dan 6.3).
+
+**Pilihan alat untuk lapisan E2E:**
+
+| Opsi | Catatan |
+|---|---|
+| Qt Test + `QQmlApplicationEngine` memuat `Main.qml`, mencari item lewat `objectName` | Gratis, kontrol penuh, butuh disiplin `objectName` |
+| Qt Quick Test dengan `Component` yang memuat halaman utama | Lebih ringan, cocok untuk alur satu halaman |
+| Squish (komersial) | Perekaman dan skrip lintas toolkit |
+| Pengujian aksesibilitas via AT-SPI (Python `pyatspi`/dogtail) | Menjalankan aplikasi seperti pembaca layar |
+
+---
+
+## 12.4.2 Mock dan data uji
+
+> *Yang terkendali bisa diuji. Yang diuji bisa dipercaya.*
+
+**Konsep.** Sebuah komponen jarang berdiri sendiri: ia memanggil backend, jam, jaringan, atau berkas. Untuk mengujinya secara deterministik, ketergantungan itu diganti dengan **test double** (pengganti uji):
+
+| Jenis | Fungsi | Contoh |
+|---|---|---|
+| Dummy | Mengisi parameter, tak dipakai | Objek kosong |
+| Stub | Mengembalikan jawaban tetap | Backend yang selalu memberi 3 pesan |
+| Fake | Implementasi sederhana yang bekerja | Penyimpanan dalam memori |
+| Spy | Stub yang juga mencatat pemanggilan | `dipanggil++` |
+| Mock | Menegaskan *interaksi* yang diharapkan | "muat() dipanggil tepat sekali" |
+
+Dua gaya verifikasi: **keadaan** (apa hasilnya) dan **interaksi** (apa yang dipanggil). Utamakan keadaan, dan pakai interaksi bila efek sampingnya *adalah* hasilnya. Bacaan klasik: *Mocks Aren't Stubs* (Fowler).
+
+**Aturan emas:** tiruan hanya di perbatasan yang tak deterministik atau mahal, dan jangan menirukan tipe yang bukan milik Anda. Google menulis panduan singkat tentang itu: *Testing on the Toilet: Don't Mock Types You Don't Own*.
+
+**Teknik 1 dan 2: injeksi lewat properti dan tipe tiruan.** Komponen menerima backend dari luar, jadi tes bisa menyuntikkan tiruan.
+
+`appkit/PesanView.qml`:
+
+```qml
+import QtQuick
+
+Item {
+    id: root
+
+    // Kontrak backend: properti `daftar` (array) dan fungsi `muat()`
+    required property var backend
+
+    implicitWidth: 200
+    implicitHeight: 40
+
+    Text {
+        id: info
+        objectName: "info"
+        text: "Pesan: " + root.backend.daftar.length
+    }
+
+    AppButton {
+        objectName: "tombolMuat"
+        anchors.right: parent.right
+        width: 60
+        height: 30
+        text: "Muat"
+        onClicked: root.backend.muat()
+    }
+}
+```
+
+`tests/mocks/PesanSumberTiruan.qml`:
+
+```qml
+import QtQuick
+
+QtObject {
+    property var daftar: []          // keadaan yang dibaca view
+    property var hasil: []           // data deterministik yang "dimuat"
+    property int dipanggil: 0        // spy: berapa kali muat() dipanggil
+    signal gagal(string alasan)
+
+    function muat() {
+        dipanggil++
+        daftar = hasil
+    }
+}
+```
+
+`tests/fixtures.js` (data builder):
+
+```js
+.pragma library
+
+function pesan(override) {
+    return Object.assign({ id: 1, judul: "Halo", dibaca: false }, override || {})
+}
+
+function daftarPesan(n) {
+    const hasil = []
+    for (let i = 1; i <= n; ++i)
+        hasil.push(pesan({ id: i, judul: "Pesan " + i }))
+    return hasil
+}
+```
+
+`tests/component/tst_pesanview.qml`:
+
+```qml
+import QtQuick
+import QtTest
+import "../../appkit"
+import "../mocks"
+import "../fixtures.js" as Fx
+
+TestCase {
+    id: testCase
+    name: "PesanView"
+    width: 300
+    height: 100
+    visible: true
+    when: windowShown
+
+    Component { id: tiruanComp; PesanSumberTiruan { } }
+    Component { id: viewComp; PesanView { } }
+
+    function buatView(hasil) {
+        const tiruan = createTemporaryObject(tiruanComp, testCase, { hasil: hasil })
+        const view = createTemporaryObject(viewComp, testCase, { backend: tiruan })
+        verify(tiruan && view, "gagal membuat tiruan atau view")
+        return { tiruan: tiruan, view: view }
+    }
+
+    function test_awalnya_kosong() {
+        const s = buatView(Fx.daftarPesan(3))
+        compare(findChild(s.view, "info").text, "Pesan: 0")
+        compare(s.tiruan.dipanggil, 0)
+    }
+
+    function test_muat_memanggil_backend_dan_memperbarui_teks() {
+        const s = buatView(Fx.daftarPesan(3))
+        mouseClick(findChild(s.view, "tombolMuat"))
+        compare(s.tiruan.dipanggil, 1)                        // verifikasi interaksi
+        compare(findChild(s.view, "info").text, "Pesan: 3")   // verifikasi keadaan
+    }
+
+    function test_muat_data_kosong() {
+        const s = buatView([])
+        mouseClick(findChild(s.view, "tombolMuat"))
+        compare(findChild(s.view, "info").text, "Pesan: 0")
+    }
+}
+```
+
+**Bedah kata per kata:**
+- `required property var backend` memaksa pemakai `PesanView` menyebut backend-nya. Komentar di atasnya mendokumentasikan **kontrak** (properti `daftar`, fungsi `muat()`). Pada tipe `var` kontraknya tidak dijaga kompiler, jadi dokumentasi dan tes yang menjaganya.
+- `PesanSumberTiruan` adalah spy sekaligus stub. `hasil` menyimpan data deterministik, `dipanggil` mencatat interaksi, dan `muat()` meniru backend nyata tanpa jaringan.
+- `.pragma library` membuat `fixtures.js` pustaka tanpa keadaan yang dipakai bersama. `Object.assign(dasar, override)` menyalin nilai bawaan lalu menimpanya dengan `override`. Itulah pola **builder** untuk data uji.
+- `import "../fixtures.js" as Fx` mengimpor JavaScript dengan nama `Fx`. Tes memakai `Fx.daftarPesan(3)`.
+- `buatView(...)` bukan tes (tidak diawali `test_`), melainkan **pembantu**.
+- `findChild(induk, "info")` mengambil anak lewat `objectName`. Pakai hemat. Ia mengikat tes pada struktur internal.
+- `required property` di `Component { PesanView { } }` aman karena nilainya diberikan lewat peta properti awal pada `createTemporaryObject`.
+- Tes memeriksa **dua hal**: interaksi (`dipanggil == 1`) dan keadaan (teks berubah).
+
+**Mutation check:** kosongkan `onClicked: root.backend.muat()` di `PesanView.qml`. Dua tes terakhir harus merah.
+
+**Teknik 3: file selector `+mock`.** Mengganti berkas nyata dengan tiruan tanpa mengubah kode pemakai. `QQmlFileSelector` menerapkan `QFileSelector` pada pemuatan berkas QML: dengan `main.qml`, `Component.qml`, dan `+unix/Component.qml`, versi `+unix` dipakai saat selector `unix` aktif. Folder pemilihan harus diawali `+`.
+
+```
+appkit/
+├── PesanSumber.qml           ← implementasi nyata (mis. jaringan)
+└── +mock/
+    └── PesanSumber.qml       ← tiruan; dipakai bila selector "mock" aktif
+```
+
+Aktifkan di `Setup` (12.3.6):
+
+```cpp
+#include <QQmlFileSelector>
+// ...
+void qmlEngineAvailable(QQmlEngine *engine)
+{
+    auto *selector = new QQmlFileSelector(engine);       // engine memilikinya
+    selector->setExtraSelectors({ QStringLiteral("mock") });
+}
+```
+
+Kekurangannya: penggantian berlaku untuk **seluruh mesin** itu. Suite yang memerlukan versi nyata harus berjalan terpisah.
+
+**Teknik 4: dari C++.** Daftarkan tiruan C++ sebagai tipe atau singleton (`qmlRegisterSingletonInstance`, `QML_ELEMENT`) di `qmlEngineAvailable` (Modul 10.3 dan 10.4). Cocok bila kontrak backend sudah berupa antarmuka C++.
+
+| Teknik | Cocok untuk | Catatan |
+|---|---|---|
+| 1. Injeksi properti | Komponen yang menerima backend | Paling sederhana, paling jelas |
+| 2. Tipe tiruan QML | Hampir semua tes komponen | Dilengkapi spy |
+| 3. File selector `+mock` | Komponen yang memuat backend sendiri | Global per mesin |
+| 4. Registrasi C++ | Kontrak sudah di C++ | Butuh `QUICK_TEST_MAIN_WITH_SETUP` |
+
+**Data uji dan determinisme:**
+- **Letakkan data kecil di kode tes** (builder, literal). Membaca berkas lokal lewat XHR butuh pengaturan khusus (Modul 7.4) dan menambah ketergantungan lingkungan.
+- **Kendalikan waktu.** Jangan memanggil `new Date()` di logika yang diuji. Suntikkan jam: `property var sekarang: () => new Date()`. Tes memberi fungsi yang mengembalikan waktu tetap.
+- **Kendalikan acak.** Biji tetap (*seed*) atau suntikkan generatornya.
+- **Kendalikan lingkungan.** `TZ=UTC` dan `LC_ALL=C.UTF-8` menjaga format tanggal dan angka identik di mana-mana.
+
+---
+
+## 12.4.3 Uji headless dengan `offscreen`
+
+> *Mesin tak punya layar, tetapi tetap bisa melihat.*
+
+**Konsep.** Server CI umumnya tidak punya layar. Tes GUI tetap harus berjalan di sana, tanpa memunculkan jendela di desktop Anda dan tanpa mencuri fokus. Qt menyediakan plugin platform `offscreen`, yang merender ke memori. Lingkungan CI juga perlu dibayangkan sebagai mesin yang bisa sedang berbeban berat, dengan beragam sistem desktop dan penyiapan grafis yang biasanya hanya lapisan OpenGL di mesin virtual.
+
+**Dua variabel kunci:**
+
+| Variabel | Fungsi |
+|---|---|
+| `QT_QPA_PLATFORM=offscreen` (atau `-platform offscreen`) | Tidak memakai server tampilan sama sekali |
+| `QT_QUICK_BACKEND=software` | Merender Qt Quick dengan CPU, tanpa GL |
+
+Di Qt 6, aplikasi Qt Quick pada platform seperti vnc, linuxfb, atau minimal perlu memilih backend software secara eksplisit lewat `QT_QUICK_BACKEND` atau `QQuickWindow::setGraphicsApi()`. Untuk offscreen, seorang pengguna melaporkan di forum Qt bahwa pada Linux ia harus menetapkan kedua hal itu bersamaan. Pengetahuan ini bergantung pada lingkungan, jadi bila tes Anda macet di mesin CI tanpa GL, coba tambahkan keduanya.
+
+**Batasan penting:**
+- Qt Quick 3D tidak mendukung backend software. `ShaderEffect` juga tidak (Modul 11.2). Tes yang butuh fitur itu perlu suite terpisah dengan GPU atau GL nyata.
+- Dokumentasi Qt Test mencatat bahwa plugin offscreen saat ini dinyatakan sepenuhnya didukung pada X11. Di Linux ia tidak butuh server tampilan, tetapi uji di mesin Anda sendiri.
+- Offscreen tidak menguji perilaku compositor sungguhan (mis. aktivasi jendela Wayland). Itu ranah uji manual atau suite khusus.
+
+**Bukti bahwa tes tidak butuh layar:**
+
+```bash
+env -u DISPLAY -u WAYLAND_DISPLAY \
+    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+    ctest --test-dir build --output-on-failure
+```
+
+**Bedah:** `env -u VAR` menghapus variabel `VAR` dari lingkungan perintah. Menghapus `DISPLAY` dan `WAYLAND_DISPLAY` membuktikan tes tidak diam-diam memakai desktop Anda. Setelah itu `NAMA=nilai` menetapkan variabel baru, lalu perintahnya.
+
+**Determinisme tampilan.** Teks bergantung pada font, DPI, dan locale:
+- Pasang font tetap di mesin CI (Arch: `ttf-dejavu`).
+- Tetapkan `QT_SCALE_FACTOR=1` dan locale tetap.
+- Beri **ukuran eksplisit** pada item yang diuji (12.3.4).
+
+**Lingkungan yang bisa diulang: kontainer Arch tanpa jaringan.**
+
+`Containerfile`:
+
+```dockerfile
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed git gcc cmake ninja qt6-base qt6-declarative ttf-dejavu \
+ && pacman -Scc --noconfirm
+WORKDIR /src
+ENV QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software TZ=UTC LC_ALL=C.UTF-8
+```
+
+`tools/ci.sh`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BUILD="${BUILD:-build-ci}"
+
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$BUILD"
+ctest --test-dir "$BUILD" --output-on-failure --no-tests=error \
+      --output-junit "$PWD/$BUILD/junit.xml"
+```
+
+Jalankan:
+
+```bash
+sudo pacman -S --needed podman
+podman build -t qml-ci -f Containerfile .
+podman run --rm --network=none --cap-drop=all --security-opt=no-new-privileges \
+    -v "$PWD":/src:Z -w /src qml-ci ./tools/ci.sh
+```
+
+**Bedah kata per kata:**
+- `FROM docker.io/library/archlinux:latest` memulai dari citra resmi Arch.
+- `pacman -Syu --noconfirm --needed ...` memperbarui sistem dan memasang paket tanpa bertanya. `pacman -Scc` membersihkan cache supaya citra kecil.
+- `ENV` menetapkan variabel untuk semua proses di dalam kontainer: platform offscreen, backend software, zona waktu UTC, locale tetap.
+- `--no-tests=error` membuat CTest **gagal bila tidak ada tes yang dijalankan** (bawaannya dianggap normal). Itu pagar terhadap konfigurasi yang rusak diam-diam.
+- `--output-junit <berkas>` menulis hasil sebagai JUnit XML (CMake ≥ 3.21), yang dipahami sebagian besar sistem CI. Ini per registrasi tes, bukan per fungsi.
+- `podman run --rm` menghapus kontainer setelah selesai. `--network=none` memutus jaringan, jadi tes **tidak mungkin** diam-diam memakai internet. `--cap-drop=all` melepas semua kapabilitas Linux. `--security-opt=no-new-privileges` mencegah kenaikan hak.
+- `-v "$PWD":/src:Z` memasang folder proyek ke `/src`. `:Z` memberi label SELinux (tidak berefek bila SELinux tak aktif).
+- Pada Podman tanpa-root, pengguna `root` dalam kontainer dipetakan ke pengguna Anda, sehingga berkas hasil build tetap milik Anda.
+- Bila `pacman` gagal di dalam kontainer karena fitur sandbox unduhannya, lihat opsi sandbox pada `pacman.conf(5)`.
+
+**Pilihan lain untuk menjalankan tanpa layar:**
+
+| Opsi | Kelebihan | Kekurangan |
+|---|---|---|
+| `QT_QPA_PLATFORM=offscreen` | Paling sederhana, tanpa server tampilan | Tak menguji integrasi windowing |
+| `xvfb-run -a ctest ...` (paket `xorg-server-xvfb`) | Platform `xcb` sungguhan | Lebih berat, perlu pustaka X11 |
+| Compositor Wayland headless (mis. weston dengan backend headless) | Menguji perilaku Wayland | Konfigurasi lebih rumit |
+| Mesin atau VM dengan layar virtual | Paling mendekati pengguna nyata | Mahal dan lambat |
+
+**Mengukur waktu (untuk latihan):**
+
+```bash
+time env -u DISPLAY -u WAYLAND_DISPLAY ctest --test-dir build --output-on-failure
+```
+
+CTest juga mencetak `Total Test time (real)` di akhir.
+
+---
+
+## 12.4.4 Menangani tes yang tidak stabil
+
+> *Kepercayaan lambat dibangun dan cepat runtuh. Jagalah.*
+
+**Konsep.** Google mendefinisikan hasil tes "flaky" sebagai tes yang menunjukkan hasil lulus dan gagal pada kode yang sama, dan melaporkan sekitar 1,5% dari seluruh eksekusi tes mereka berstatus flaky. Bahaya sesungguhnya adalah erosi kepercayaan: begitu tim terbiasa menekan "ulangi", tes merah berhenti berarti sesuatu. Dan bila akar masalahnya nondeterminisme di kode produksi, mengabaikan tes berarti mengabaikan bug produksi.
+
+Analisis Google menunjukkan unit kecil dan sistem sederhana jauh lebih jarang flaky, dan praktik tes hermetik dapat menghilangkan flakiness. Mereka juga menemukan korelasi kuat antara ukuran biner serta memori yang dipakai dengan kemungkinan sebuah tes flaky. Moral praktisnya: tes yang lebih besar dan lebih banyak bagian bergerak lebih sering rapuh.
+
+**Taksonomi penyebab di proyek QML:**
+
+| Penyebab | Gejala | Perbaikan |
+|---|---|---|
+| Waktu: `wait(ms)`, animasi, `Timer` | Lulus di laptop, gagal di CI yang lambat | `tryCompare`, `tryVerify`, `SignalSpy.wait` (12.3.3) |
+| Urutan dan keadaan bersama | Lulus sendiri, gagal bersama | `createTemporaryObject`, reset di `init()`, buktikan dengan `--schedule-random` |
+| Fokus, jendela, kursor | Event input hilang kadang-kadang | `offscreen`, `requestActivate`. Qt mengingatkan agar tes tidak membuat jendela tak terkait yang bertumpuk dan saling mengganggu. |
+| Lingkungan: font, DPI, locale, zona waktu | Gagal hanya di satu mesin | Lingkungan tetap (12.4.3), ukuran eksplisit |
+| Sumber daya bersama: port, berkas, DB | Tabrakan saat paralel | Nama unik, folder sementara, `RESOURCE_LOCK` atau `RUN_SERIAL` (properti tes CMake) |
+| Beban mesin dan paralel | Timeout acak | `--test-load`, `TIMEOUT` realistis, kurangi `-j` |
+| Acak dan jam sistem | Hasil berubah per hari atau per jalan | Biji tetap, jam yang disuntikkan |
+| Race di kode produksi (threading) | Gagal sangat jarang | Perbaiki akar. Gunakan ThreadSanitizer (`-fsanitize=thread`) |
+
+**Resep deteksi:**
+
+```bash
+# 1) ulangi sampai gagal
+ctest --test-dir build -R qml_component --repeat until-fail:50 --output-on-failure
+
+# 2) urutan acak, bisa direproduksi dengan seed (CMake ≥ 4.1)
+ctest --test-dir build --schedule-random --schedule-random-seed 1234
+
+# 3) tambah tekanan: paralel dan satu inti
+ctest --test-dir build -j8 --repeat until-fail:20
+taskset -c 0 ctest --test-dir build -j4
+
+# 4) satu fungsi tes saja, berulang-ulang
+for i in $(seq 100); do
+    ./build/tests/tst_appkit -platform offscreen \
+        -input "$PWD/tests/component/tst_counter.qml" \
+        Counter::test_sinyal_finished_membawa_total >/dev/null || { echo "gagal di putaran $i"; break; }
+done
+```
+
+**Bedah kata per kata:**
+- `--repeat until-fail:50` mewajibkan setiap tes lulus 50 kali berturut-turut agar dianggap lulus. Cocok untuk memburu kegagalan sporadis.
+- `--schedule-random` mengacak urutan tes (untuk menemukan ketergantungan tersembunyi). `--schedule-random-seed N` membuat urutan yang gagal bisa direproduksi.
+- `-j8` menjalankan 8 tes bersamaan (menambah tekanan CPU). `taskset -c 0` memaksa proses ke inti pertama saja sehingga kontensi meningkat.
+- Loop `for ... || { ...; break; }` menjalankan satu fungsi tes 100 kali dan berhenti pada kegagalan pertama.
+
+**Menangkap kegagalan langka di debugger (kembali ke 12.1.6).** `QTEST_FATAL_FAIL=1` membuat kegagalan pertama menghentikan seluruh eksekusi, sehingga `gdb` berhenti persis di titik kegagalan:
+
+```bash
+QTEST_FATAL_FAIL=1 gdb --args ./build/tests/tst_appkit -platform offscreen -input "$PWD/tests/component"
+```
+
+**Alur diagnosis:**
+
+```
+ tes gagal sesekali
+   │
+   ▼
+ reproduksi dengan --repeat until-fail:N  ──tidak bisa──▶ tambah tekanan (-j, taskset, urutan acak)
+   │ bisa                                                      │
+   ▼                                                           ▼
+ -v2, log kategori (12.1.3), QTEST_FATAL_FAIL + gdb        tetap tak bisa? catat lingkungan CI dan log
+   │
+   ▼
+ klasifikasi (tabel) ─▶ perbaiki AKAR ─▶ buktikan: --repeat until-fail:200 hijau
+```
+
+**Kebijakan karantina (bila tak bisa langsung diperbaiki):**
+1. Pindahkan ke suite berlabel `flaky` (mis. folder `tests/flaky/`, `add_qml_suite(qml_flaky flaky flaky)`) dan keluarkan dari gerbang utama: `ctest -LE flaky`.
+2. Jalankan suite itu terpisah (malam hari) agar data kegagalannya tetap terkumpul.
+3. Setiap tes karantina punya **pemilik, tiket, dan batas waktu**. Karantina tanpa batas waktu = menghapus tes.
+4. Jangan pakai `--repeat until-pass:3` sebagai obat. Itu hanya menyembunyikan gejala. Bila dipakai sebagai mitigasi sementara, catat setiap pengulangan.
+5. Qt Test mengenal konsep tes "blacklisted" (opsi `-skipblacklisted`) yang dipakai CI Qt sendiri. Untuk proyek Anda, label CTest sudah cukup.
+
+**Pilihan lain:**
+
+| Opsi | Tujuan |
+|---|---|
+| `--repeat until-fail:N` | Mencari tes yang kadang gagal |
+| `--repeat until-pass:N` | Menoleransi (hati-hati: menyembunyikan) |
+| `--repeat after-timeout:N` | Menoleransi timeout di mesin sibuk |
+| `--schedule-random` | Menemukan ketergantungan urutan |
+| `--test-load N` | Tak memulai tes bila beban CPU di atas N |
+| `-LE flaky` | Menjaga gerbang utama hijau yang bisa dipercaya |
+
+---
+
+## 12.4.5 Cakupan kode
+
+> *Angka hanyalah cermin. Yang penting wajah di baliknya.*
+
+**Konsep.** Cakupan (*coverage*) mengukur bagian kode yang **dijalankan** oleh tes: baris, cabang, atau fungsi. Ia **tidak** mengukur apakah hasilnya benar. Tes tanpa asersi bisa menghasilkan cakupan tinggi. Karena itu cakupan adalah **diagnostik**: gunakan laporan untuk menemukan bagian yang *belum pernah disentuh*, lalu putuskan dengan pertimbangan apakah perlu diuji. Mengejar angka adalah bentuk hukum Goodhart: begitu angka jadi target, ia berhenti jadi ukuran yang baik. Bacaan: *Code Coverage Best Practices* (Google Testing Blog).
+
+**Praktik yang sehat:**
+- Pantau cakupan *perubahan baru* (patch), jangan menetapkan angka global yang dipaksakan.
+- Perhatikan cakupan kode yang sering berubah dan berisiko.
+- Gabungkan dengan *mutation check* (12.3): bila baris tercakup tetapi merusaknya tak membuat tes merah, asersinya lemah.
+
+**Contoh C++ untuk lapisan unit.**
+
+`src/diskon.h`:
+
+```cpp
+#pragma once
+double hitungDiskon(double harga, int persen);
+```
+
+`src/diskon.cpp`:
+
+```cpp
+#include "diskon.h"
+
+double hitungDiskon(double harga, int persen)
+{
+    if (harga < 0.0)
+        return 0.0;                      // harga tak sah
+    if (persen < 0)
+        persen = 0;
+    if (persen > 100)
+        persen = 100;
+    return harga * (100 - persen) / 100.0;
+}
+```
+
+`tests/unit/tst_diskon.cpp`:
+
+```cpp
+#include <QtTest>
+#include "diskon.h"
+
+class TstDiskon : public QObject
+{
+    Q_OBJECT
+private slots:
+    void normal_data()
+    {
+        QTest::addColumn<double>("harga");
+        QTest::addColumn<int>("persen");
+        QTest::addColumn<double>("hasil");
+        QTest::newRow("tanpa diskon")   << 100.0 << 0   << 100.0;
+        QTest::newRow("sepuluh persen") << 200.0 << 10  << 180.0;
+        QTest::newRow("gratis")         << 50.0  << 100 << 0.0;
+    }
+    void normal()
+    {
+        QFETCH(double, harga);
+        QFETCH(int, persen);
+        QFETCH(double, hasil);
+        QCOMPARE(hitungDiskon(harga, persen), hasil);
+    }
+
+    void persen_dijepit()
+    {
+        QCOMPARE(hitungDiskon(100.0, -5), 100.0);   // dijepit ke 0%
+        QCOMPARE(hitungDiskon(100.0, 150), 0.0);    // dijepit ke 100%
+    }
+    // sengaja BELUM menguji harga negatif → akan tampak belum tercakup
+};
+
+QTEST_APPLESS_MAIN(TstDiskon)
+#include "tst_diskon.moc"
+```
+
+Tambahkan ke `tests/CMakeLists.txt`:
+
+```cmake
+qt_add_executable(tst_diskon unit/tst_diskon.cpp ../src/diskon.cpp)
+target_include_directories(tst_diskon PRIVATE ../src)
+target_link_libraries(tst_diskon PRIVATE Qt6::Test)
+add_test(NAME cpp_diskon COMMAND tst_diskon)
+set_tests_properties(cpp_diskon PROPERTIES LABELS "unit")
+```
+
+Dan di akar `CMakeLists.txt`, sebelum `add_subdirectory(tests)`:
+
+```cmake
+option(ENABLE_COVERAGE "Ukur cakupan C++ (gcov)" OFF)
+if(ENABLE_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(--coverage -O0 -g)
+    add_link_options(--coverage)
+endif()
+```
+
+**Bedah kata per kata:**
+- `QTest::addColumn` / `QTest::newRow` mendefinisikan tabel data tes C++. `QFETCH` mengambil kolom per baris, padanan `test_x_data()` di QML.
+- `QCOMPARE` membandingkan, `QTEST_APPLESS_MAIN` membuat `main()` untuk tes tanpa GUI.
+- `#include "tst_diskon.moc"` diperlukan karena `Q_OBJECT` ada di berkas `.cpp` (AUTOMOC).
+- `--coverage` meminta compiler menyisipkan penghitung baris dan menghasilkan berkas `.gcno`/`.gcda`. Dipakai di sisi kompilasi **dan** tautan.
+- `-O0 -g` mematikan optimasi agar pemetaan baris akurat.
+
+**Mengukur dan melaporkan (GCC + gcovr):**
+
+```bash
+sudo pacman -S --needed gcovr         # verifikasi: pacman -Si gcovr lcov
+cmake -S . -B build-cov -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON
+cmake --build build-cov
+find build-cov -name '*.gcda' -delete          # buang data lama
+ctest --test-dir build-cov -L unit --output-on-failure
+mkdir -p build-cov/coverage
+gcovr --root . --filter 'src/' --print-summary \
+      --html-details -o build-cov/coverage/index.html build-cov
+```
+
+**Bedah:**
+- `find ... -name '*.gcda' -delete` menghapus data cakupan lama sebelum menjalankan tes lagi, agar laporan tidak tercampur.
+- `gcovr --root .` menetapkan akar sumber. `--filter 'src/'` hanya melaporkan berkas di `src/` (bukan header Qt atau kode tes). `--print-summary` mencetak ringkasan persen di terminal. `--html-details -o ...` membuat laporan HTML beranotasi per berkas. `build-cov` di ujung adalah direktori tempat data cakupan dicari.
+- Buka `build-cov/coverage/index.html` di peramban. Baris `return 0.0;` untuk harga negatif tampil **belum tercakup**.
+- Tutup celahnya dengan tes (latihan di bagian I), lalu ulangi.
+
+Menjadikannya gerbang: gcovr dapat keluar dengan status 2 bila cakupan baris total di bawah ambang yang Anda tetapkan lewat `--fail-under-line`. Contoh: `gcovr ... --fail-under-line 80`. Gunakan untuk *mencegah turunnya* cakupan, bukan untuk mengejar angka.
+
+**Pilihan alat cakupan C++:**
+
+| Alat | Kelebihan | Catatan |
+|---|---|---|
+| gcov + gcovr | Sederhana, laporan HTML/XML/JSON | Standar untuk GCC |
+| gcov + lcov (`lcov --capture`, `genhtml`) | Ekosistem lama, banyak integrasi | Dua langkah |
+| Clang: `-fprofile-instr-generate -fcoverage-mapping` + `llvm-profdata`, `llvm-cov` | Akurat, berbasis sumber | Butuh Clang dan LLVM. CTest ≥ 4.4 bisa mengatur `LLVM_PROFILE_FILE` otomatis |
+| Qt Coco (komersial) | C++ **dan QML**, metrik lanjut | Berlisensi |
+
+**Cakupan QML: kejujuran tentang alatnya.** gcov hanya melihat C++. Untuk QML, Coco memiliki add-on yang mendukung cakupan QML: program `cocoqmlscanner` menyisipkan kode ke sumber QML, dan plugin pencatat mengumpulkan data saat berjalan. Add-on CocoQML diunduh terpisah dari akun Qt Anda. Alat open-source yang resmi dari Qt untuk QML tidak saya temukan. Jika Anda tahu satu yang matang, saya senang memasukkannya.
+
+**Alternatif tanpa alat: matriks skenario.** Untuk QML, jadikan *perilaku publik* sebagai satuan hitung, bukan baris:
+
+| Perilaku publik `AppButton` | Tes |
+|---|---|
+| Klik memancarkan `clicked` | `test_klik_memancarkan_clicked` |
+| Nonaktif tidak memancarkan | `test_nonaktif_tidak_memancarkan_clicked` |
+| Klik di luar area diabaikan | `test_klik_di_luar_area_diabaikan` |
+| Nilai awal `text` dan `enabled` | `test_nilai_awal` |
+| Tampilan redup saat nonaktif | `test_nonaktif_tampil_redup` |
+
+Setiap baris tanpa tes adalah celah yang terlihat. Ini juga dokumentasi hidup.
+
+---
+
+## 12.4.6 Review kode dan definisi selesai
+
+> *Mutu dibangun bersama, bukan diperiksa sendirian.*
+
+**Konsep.** Otomatisasi menangkap yang bisa diukur. Review manusia menangkap sisanya: apakah desainnya masuk akal, apakah ada risiko yang tak terlihat alat, apakah kode ini bisa dipahami enam bulan lagi. **Definisi selesai (DoD)** adalah kesepakatan tertulis tentang kapan sebuah perubahan boleh disebut selesai.
+
+```
+ commit ─▶ [hook: format+lint]  ─▶ push ─▶ [CI: build ─▶ unit ─▶ komponen ─▶ (cakupan)]
+                                                   │ hijau
+                                                   ▼
+                              [review manusia] ─▶ merge ─▶ [malam: flaky, E2E, sanitizer]
+                                                   │
+                                                   ▼
+                                       rilis ─▶ [manual terarah: aksesibilitas, lintas platform]
+```
+
+**Pembagian peran:**
+- **Mesin menegakkan:** format, lint, tes, cakupan perubahan baru, pemeriksaan build rilis (12.1.7).
+- **Manusia menimbang:** nama, desain API, kejelasan, risiko, keamanan, dan pertanyaan "apakah ini masalah yang tepat untuk dipecahkan?"
+
+**Berkas `docs/DEFINISI-SELESAI.md`** (disesuaikan tim):
+
+```markdown
+# Definisi Selesai
+
+Sebuah perubahan SELESAI bila:
+
+## Kode
+- [ ] Perilaku sesuai kebutuhan dan kasus tepi sudah dipikirkan
+- [ ] Tidak ada `console.log` sisa, kode mati, atau TODO tanpa tiket
+- [ ] API publik minimal: `required property`, tanpa akses tanpa kualifikasi
+- [ ] Tidak ada binding loop dan tidak ada assignment yang memutus binding
+
+## Tes
+- [ ] Perilaku baru/diubah punya tes; bug punya tes regresi yang merah sebelum perbaikan
+- [ ] Tes lulus lokal dan di CI (`tools/ci.sh`), tanpa `wait(ms)`
+- [ ] Mutation check dilakukan pada tes baru
+
+## Kualitas otomatis
+- [ ] `qmlformat` dan `qmllint` bersih (nol peringatan), peringatan compiler C++ bersih
+- [ ] Cakupan perubahan baru tidak menurun tanpa alasan tertulis
+
+## Keamanan dan operasional
+- [ ] Tidak ada rahasia di kode/log; masukan pengguna divalidasi
+- [ ] Build rilis tidak membawa infrastruktur debug (uji 12.1.7)
+- [ ] Ketergantungan baru diperiksa lisensi dan versinya
+
+## Pengguna
+- [ ] Aksesibilitas (`Accessible.*`, fokus keyboard) dan teks `qsTr` diperiksa
+- [ ] Catatan perubahan/dokumentasi diperbarui bila perilaku terlihat berubah
+```
+
+**Checklist peninjau QML dan Qt (ringkas):**
+
+| Area | Pertanyaan |
+|---|---|
+| Reaktivitas | Adakah assignment imperatif yang memutus binding? Adakah risiko binding loop? |
+| Cakupan nama | Adakah akses tanpa kualifikasi? Pakai `id.properti` atau `required property`? |
+| Asinkron | Adakah asumsi urutan yang tak dijamin? Penanganan `null` saat `Loader` belum siap? |
+| Performa | Binding berat di delegate? Log atau pekerjaan berat di jalur panas? (Fase 11) |
+| Kepemilikan objek | C++ ↔ QML: siapa yang menghapus objek? (Modul 10.4) |
+| Tes | Apakah tes menegakkan perilaku, bukan implementasi? Bisa merah? Deterministik? |
+| Keamanan | Masukan tak tepercaya, akses berkas atau jaringan, debug port, rahasia di log |
+| Pengguna | Aksesibilitas, internasionalisasi, DPI (Modul 9.4) |
+
+**Alur review di terminal:**
+
+```bash
+git diff --stat main...HEAD            # ukuran dan sebaran perubahan
+git diff --check main...HEAD           # galat spasi (trailing whitespace dll.)
+git log -p main..HEAD                  # baca per commit
+git range-diff main v1 v2              # bandingkan dua iterasi sebuah rangkaian commit
+git blame --ignore-revs-file .git-blame-ignore-revs berkas.qml
+```
+
+**Bedah:** `main...HEAD` (tiga titik) membandingkan perubahan di cabang Anda sejak titik cabang dari `main`. `git diff --check` memperingatkan masalah spasi. `git range-diff` membandingkan dua versi rangkaian commit, berguna saat penulis memperbarui PR. `--ignore-revs-file` melewati commit format massal (12.2.3).
+
+**Template yang membantu disiplin:**
+- Template PR/MR (`.github/PULL_REQUEST_TEMPLATE.md` atau `.gitlab/merge_request_templates/Default.md`) berisi tautan ke DoD dan pertanyaan: *apa, mengapa, bagaimana diuji, risiko*.
+- `git config commit.template .gitmessage` menyiapkan kerangka pesan commit.
+- Untuk rilis, tanda tangani commit dan tag (`git commit -S`, `git tag -s`).
+
+**Kebiasaan review yang sehat:**
+- **PR kecil.** Perubahan kecil direview lebih teliti dan lebih cepat.
+- **Kritik kode, bukan orangnya.** Beri alasan dan saran, bedakan "wajib" dari "preferensi".
+- **Penulis menjelaskan "mengapa"** di deskripsi, bukan hanya "apa".
+- **Waktu tanggap yang wajar.** PR yang menggantung adalah biaya tersembunyi.
+- **Otomatiskan yang bisa**, supaya review tidak membuang tenaga pada spasi dan titik koma.
+
+**Pilihan alur review:**
+
+| Alur | Cocok untuk |
+|---|---|
+| Pull/merge request di platform git (`gh pr`, `glab mr` di terminal) | Tim dengan hosting git |
+| `git format-patch` + `git send-email` (review lewat surel) | Proyek bergaya milis, alur murni terminal |
+| Pair/mob programming | Perubahan besar atau berisiko |
+| Review desain tertulis sebelum kode | Perubahan arsitektur |
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| Piramida uji | Gambaran proporsi tes: banyak unit, sedikit E2E |
+| Test double | Pengganti ketergantungan saat uji (dummy, stub, fake, spy, mock) |
+| Injeksi ketergantungan | Memberi komponen ketergantungannya dari luar (`required property`) |
+| Hermetik | Tes yang tak bergantung pada hal di luar kendalinya (jaringan, jam, mesin) |
+| Headless / offscreen | Menjalankan GUI tanpa layar nyata (plugin platform `offscreen`) |
+| QPA | *Qt Platform Abstraction*, lapisan yang memilih sistem windowing |
+| Backend software | Render Qt Quick dengan CPU (`QT_QUICK_BACKEND=software`) |
+| Flaky | Tes yang kadang lulus kadang gagal pada kode yang sama |
+| Karantina | Memisahkan tes flaky dari gerbang utama dengan pemilik dan batas waktu |
+| Cakupan (coverage) | Persentase kode yang dijalankan tes (baris, cabang, fungsi) |
+| Mutation check | Merusak kode sengaja untuk memastikan tes menjadi merah |
+| Gerbang (gate) | Pemeriksaan yang harus lulus sebelum perubahan boleh masuk |
+| CI | *Continuous Integration*: build dan tes otomatis tiap perubahan |
+| JUnit XML | Format laporan tes yang dipahami banyak sistem CI |
+| Definisi selesai (DoD) | Kesepakatan tertulis tentang kapan pekerjaan dianggap selesai |
+| Regresi | Perilaku yang dulu benar lalu rusak kembali |
+
+## E. Hubungan dengan modul lain
+
+```
+ 12.1 Debugging  ──▶ reproduksi bug jadi tes regresi
+ 12.2 Statis     ──▶ lint + format jadi gerbang pertama (hook dan CI)
+ 12.3 Qt Quick Test ─▶ lapisan komponen (dan unit untuk JS)
+ 8.3 CMake       ──▶ add_test, label, properti tes
+ 9.4 Aksesibilitas ─▶ lapisan manual terarah
+ 10.x C++        ──▶ lapisan unit C++ (Qt Test), tiruan dari C++, sanitizer
+ 11.x Performa   ──▶ tes anggaran performa, backend software dan batasnya
+                │
+                ▼
+         12.4 Strategi & Kualitas  ──▶  pagar bagi semua perubahan di fase berikutnya
+```
+
+## F. Sumber referensi
+
+**Qt**
+- Qt Test Overview: https://doc.qt.io/qt-6/qtest-overview.html
+- Qt Test Best Practices: https://doc.qt.io/qt-6/qttest-best-practices.html
+- Qt Quick Test: https://doc.qt.io/qt-6/qtquicktest-index.html
+- `TestCase`: https://doc.qt.io/qt-6/qml-qttest-testcase.html
+- `SignalSpy`: https://doc.qt.io/qt-6/qml-qttest-signalspy.html
+- `QQmlFileSelector`: https://doc.qt.io/qt-6/qqmlfileselector.html
+- `QFileSelector`: https://doc.qt.io/qt-6/qfileselector.html
+- `QStandardPaths` (mode uji): https://doc.qt.io/qt-6/qstandardpaths.html
+- Software adaptation Qt Quick: https://doc.qt.io/qt-6/qtquick-visualcanvas-adaptations-software.html
+- `QAccessible` (aksesibilitas, variabel Linux): https://doc.qt.io/qt-6/qaccessible.html
+- Qt Wiki, Writing good tests: https://wiki.qt.io/Writing_good_tests
+- Qt Coco: https://doc.qt.io/coco/ · QML coverage: https://doc.qt.io/coco/qml-coverage.html
+- Squish: https://www.qt.io/product/quality-assurance/squish
+
+**CMake dan CTest**
+- `ctest`: https://cmake.org/cmake/help/latest/manual/ctest.1.html
+- Properti tes `LABELS`: https://cmake.org/cmake/help/latest/prop_test/LABELS.html
+- `ENVIRONMENT`: https://cmake.org/cmake/help/latest/prop_test/ENVIRONMENT.html
+- `TIMEOUT`: https://cmake.org/cmake/help/latest/prop_test/TIMEOUT.html
+- `RESOURCE_LOCK`: https://cmake.org/cmake/help/latest/prop_test/RESOURCE_LOCK.html
+- `RUN_SERIAL`: https://cmake.org/cmake/help/latest/prop_test/RUN_SERIAL.html
+
+**Cakupan dan compiler**
+- gcovr: https://gcovr.com/en/stable/
+- gcov (GCC): https://gcc.gnu.org/onlinedocs/gcc/Gcov.html
+- lcov: https://github.com/linux-test-project/lcov
+- Clang Source-based Code Coverage: https://clang.llvm.org/docs/SourceBasedCodeCoverage.html
+
+**Strategi tes, tiruan, flakiness**
+- Fowler, Test Pyramid: https://martinfowler.com/bliki/TestPyramid.html
+- Vocke, The Practical Test Pyramid: https://martinfowler.com/articles/practical-test-pyramid.html
+- Fowler, Eradicating Non-Determinism in Tests: https://martinfowler.com/articles/nonDeterminism.html
+- Fowler, Mocks Aren't Stubs: https://martinfowler.com/articles/mocksArentStubs.html
+- Google Testing Blog, Flaky Tests at Google and How We Mitigate Them: https://testing.googleblog.com/2016/05/flaky-tests-at-google-and-how-we.html
+- Google Testing Blog, Where do our flaky tests come from? (April 2017): https://testing.googleblog.com/2017/04/
+- Google Testing Blog, Just Say No to More End-to-End Tests: https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html
+- Google Testing Blog, Code Coverage Best Practices: https://testing.googleblog.com/2020/08/code-coverage-best-practices.html
+- Google Testing Blog, Don't Mock Types You Don't Own (Juli 2020): https://testing.googleblog.com/2020/
+
+**Kontainer, headless, review**
+- Podman (Arch Wiki): https://wiki.archlinux.org/title/Podman
+- Xvfb (Arch Wiki): https://wiki.archlinux.org/title/Xvfb
+- Aksesibilitas di Linux, termasuk Orca (Arch Wiki): https://wiki.archlinux.org/title/Accessibility
+- `git range-diff`: https://git-scm.com/docs/git-range-diff
+- `git config` (`commit.template`): https://git-scm.com/docs/git-config
+- Google Engineering Practices, Code Review: https://google.github.io/eng-practices/review/
+- Scrum Guide (definisi selesai): https://scrumguides.org/
+
+Halaman Qt Test, Qt Quick Test, `TestCase`, `SignalSpy`, dan manual CTest sudah saya buka dan periksa. Tautan di blog Google, Fowler, dan sumber lain saya cocokkan dengan hasil pencarian atau judul postingannya. Sisanya halaman resmi yang stabil. Jika ada yang tak terbuka, beri tahu saya.
+
+## G. Tips dan praktik terbaik
+
+1. **Dorong tes ke bawah.** Tulis di lapisan terendah yang menangkap bug itu.
+2. **Satu perintah untuk semuanya** (`tools/ci.sh`) dan jalankan di tempat yang sama dengan CI (kontainer).
+3. **Gerbang cepat dulu.** Format dan lint (detik), unit, komponen, lalu yang lambat. Jangan memulai dengan yang paling lambat.
+4. **Tes harus bisa merah.** Lakukan *mutation check* pada tes baru.
+5. **Tiruan hanya di perbatasan.** Dan uji kontrak tiruan itu sesekali terhadap yang nyata.
+6. **Jaga tes tetap kecil dan cepat.** Tes yang lambat akan dilewati.
+7. **Pantau, jangan kejar, cakupan.** Perhatikan celah di kode berisiko.
+8. **Karantina dengan batas waktu**, jangan pernah dengan `--repeat until-pass` sebagai kebiasaan.
+9. **Isolasi pipeline.** Tanpa jaringan dan rahasia untuk kontribusi dari luar. Catat versi Qt dan alat yang dipakai.
+10. **Tulis DoD dan review checklist** sekali, lalu perbarui saat belajar dari insiden.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Hanya uji manual | Regresi lolos terus, rilis menegangkan | Mulai dari tes regresi untuk setiap bug, bangun lapisan komponen |
+| Tes bergantung pada urutan eksekusi | Lulus sendiri, gagal bersama | `ctest --schedule-random`, setiap tes membuat objek sendiri |
+| Mengejar angka cakupan alih-alih perilaku penting | Tes tanpa asersi, cakupan tinggi | Gunakan laporan sebagai peta celah, lakukan mutation check, matriks skenario |
+| Kerucut es krim (terlalu banyak E2E) | Pipeline lambat dan rapuh | Turunkan tes ke komponen dan unit |
+| Mock berlebihan | Tes lulus tetapi aplikasi rusak | Tiruan hanya di perbatasan, tambahkan uji integrasi sedikit |
+| Lupa `--no-tests=error` | CI hijau padahal tidak ada tes yang jalan | Pasang di perintah CTest |
+| Offscreen tanpa font | Ukuran teks nol, klik meleset | Pasang font di citra CI, ukuran eksplisit |
+| Memakai backend software untuk tes shader/3D | Tes gagal atau kosong | Suite terpisah dengan GL nyata |
+| Tes bergantung jaringan | Gagal acak, berbahaya | `--network=none`, tiruan |
+| Mengulang sampai hijau | Flakiness menumpuk | Reproduksi, perbaiki akar, karantina berbatas waktu |
+| Cakupan `gcda` basi | Laporan tak masuk akal | Hapus `*.gcda` sebelum menjalankan |
+| Review tanpa DoD | Standar berbeda tiap peninjau | Tulis DoD dan checklist, otomatiskan yang bisa |
+| Build image kontainer gagal pada `pacman` | Galat sandbox/Landlock | Periksa opsi sandbox di `pacman.conf(5)` atau bangun di host yang kernelnya mendukung |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): jalankan seluruh uji dengan `offscreen`, catat berapa lama waktunya, dan tandai satu uji yang paling lambat.**
+
+1. Atur ulang folder dan CMake (bagian C dan 12.4.1), lalu bangun:
+   ```bash
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+   cmake --build build
+   ```
+2. Jalankan seluruh uji dengan `offscreen` dan ukur waktunya:
+   ```bash
+   time env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen \
+       ctest --test-dir build --output-on-failure
+   ```
+   Catat dua angka: waktu `real` dari `time`, dan `Total Test time (real)` dari CTest.
+3. **Cari yang paling lambat per fungsi.** CTest hanya melihat per suite. Untuk detail per fungsi, minta laporan JUnit dari Qt:
+   ```bash
+   ./build/tests/tst_appkit -platform offscreen -input "$PWD/tests/component" \
+       -o build/komponen.junit.xml,junitxml -o -,txt
+   python3 - <<'EOF'
+   import xml.etree.ElementTree as ET
+   r = ET.parse("build/komponen.junit.xml").getroot()
+   rows = sorted(((float(t.get("time", 0)), t.get("name")) for t in r.iter("testcase")), reverse=True)
+   for s, n in rows[:5]:
+       print(f"{s:8.3f}s  {n}")
+   EOF
+   ```
+   Skrip itu bergantung pada atribut `time` per `testcase`. Bila tak ada di versi Anda, jalankan tiap berkas dengan `time` secara terpisah. Kandidat umum: tes yang memakai `Timer` atau menunggu jendela, seperti `Counter`.
+4. **Tandai** tes itu: pindahkan ke `tests/slow/`, daftarkan `add_qml_suite(qml_slow slow slow)`, dan jalankan gerbang cepat dengan `ctest -LE slow`.
+5. **Bonus 1:** `ctest --test-dir build -R qml_component --repeat until-fail:30` dan `ctest ... --schedule-random`.
+6. **Bonus 2 (cakupan):** ikuti 12.4.5, lihat baris harga negatif merah, tambahkan tes untuk `hitungDiskon(-1.0, 10) == 0.0`, ulangi, dan pastikan baris itu hijau.
+7. **Bonus 3 (kontainer):** jalankan `tools/ci.sh` di Podman dengan `--network=none`.
+8. **Bonus 4:** buat `docs/DEFINISI-SELESAI.md` untuk proyek Anda sendiri.
+
+**Cek pemahaman: mengapa uji antarmuka sebaiknya sedikit dibanding uji unit?**
+
+Karena uji antarmuka (E2E) memiliki biaya dan risiko yang jauh lebih besar per tes:
+1. **Lambat.** Harus memulai aplikasi, jendela, dan loop event.
+2. **Rapuh.** Bergantung pada tata letak, font, waktu, fokus, dan GPU. Tes end-to-end lewat UI cenderung rapuh, mahal ditulis, dan memakan waktu.
+3. **Diagnosis kasar.** Gagalnya sebuah alur panjang tidak memberi tahu *di mana* masalahnya, sedangkan tes unit menunjuk persis.
+4. **Rentan flakiness.** Banyak bagian bergerak berarti banyak sumber nondeterminisme.
+
+Tes unit cepat, tepat, dan stabil, sehingga umpan balik datang dalam detik. Tes antarmuka tetap berharga untuk beberapa alur kritis dan kabel antar-bagian, tetapi sebagian besar keyakinan sebaiknya datang dari lapisan bawah.
+
+---
+
+## Ringkasan Fase 12
+
+Setelah empat modul ini Anda dapat:
+- **Melihat bug** dengan `console`, kategori logging, debugger, `gdb`, dan hot reload, serta mengunci port debug di produksi (12.1).
+- **Mencegah bug** dengan `qmllint`, `qmlformat`, `qmlls`, peringatan compiler C++, `clang-tidy`, dan clazy, dengan hook dan CI (12.2).
+- **Mengunci perilaku** dengan Qt Quick Test, `SignalSpy`, simulasi input, dan `ctest` (12.3).
+- **Menyusun semuanya jadi proses**: piramida, tiruan dan data uji, eksekusi headless yang terisolasi, penanganan flakiness, cakupan sebagai diagnostik, serta review dan definisi selesai (12.4).
+
+**Fase 12 selesai.**
+
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
 > - **[⬅️ Sebelumnya][sebelumnya]**
