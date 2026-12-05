@@ -1929,6 +1929,1182 @@ Memakai `id.properti` atau `required property` membuat ketergantungan itu **tert
 
 Modul 12.2 selesai. **Berikutnya Modul 12.3 — Qt Quick Test** (`TestCase`, `compare`, `verify`, `tryCompare`, simulasi input, `SignalSpy`, `QUICK_TEST_MAIN`, `ctest`).
 
+---
+
+# Audit singkat sebelum materi
+
+Pencocokkan teks kurikulum pada Modul 12.3 dengan dokumentasi Qt 6.12.1 (Qt Quick Test, `TestCase`, `SignalSpy`, Qt Test Overview) dengan hasil berikut:
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan dan prasyarat | Logis. 12.3 butuh komponen `AppButton` (5.1), signal dan properti (Fase 3), `Timer` dan animasi, dan CMake (8.3). | Tidak ada perubahan |
+| 2 | Contoh `tst_math.qml` | Valid (`import QtTest`, `TestCase`, `compare`, `verify`). Contoh di dokumentasi masih memakai impor berversi lama, tetapi `import QtTest` tanpa versi benar di Qt 6. | Dipertahankan |
+| 3 | `qmltestrunner -input tst_math.qml` | Valid. Dokumentasi menyatakan tes Qt Quick selalu memunculkan jendela, kecuali dijalankan dengan `-platform offscreen`. Di Arch biner kemungkinan ada di `/usr/lib/qt6/bin`. | Ditambah `-platform offscreen` dan cara memeriksa lokasi biner |
+| 4 | `QUICK_TEST_MAIN` + `add_test` + `Qt6::QuickTest` | Benar tetapi belum lengkap. Tanpa `QUICK_TEST_SOURCE_DIR`, harness memindai direktori kerja, bukan folder sumber tes. Perlu juga `enable_testing()` dan `-platform offscreen`. | **TAMBAHAN** di 12.3.6 |
+| 5 | Daftar isi kurikulum | Tidak memuat `init/cleanup/initTestCase/cleanupTestCase`, tes data-driven (`_data`, `init_data`), `createTemporaryObject` (padahal "Kesalahan umum" kurikulum menyebutnya), `skip/expectFail`, `fuzzyCompare`, `ignoreWarning/failOnWarning` (Qt 6.3), `waitForPolish` (6.5), dan `benchmark_*`. | **TAMBAHAN** |
+| 6 | Urutan eksekusi | Dokumentasi menyatakan fungsi tes diurutkan menaik menurut nama. Itu *bukan* izin untuk membuat tes saling bergantung. | Diperjelas |
+| 7 | Pelaporan dan kontrol | Belum ada `-o berkas,format` (`junitxml`, `tap`, dan lain-lain), `-functions`, menjalankan satu fungsi, `QUICK_TEST_MAIN_WITH_SETUP`, `QTEST_FATAL_FAIL`. | **TAMBAHAN** di 12.3.6 |
+| 8 | Latihan memakai `AppButton` dari 5.1 | Saya tidak memegang versi Anda. | Lab memakai `AppButton` mini. Sesuaikan nama properti dan signal dengan milik Anda. |
+| 9 | Kompatibilitas | Dokumentasi menyatakan Qt Quick Test hanya menjamin kompatibilitas sumber, bukan biner. | Dicatat di Tips |
+
+---
+
+# Modul 12.3 — Qt Quick Test
+
+```
+ 12.1 Debugging [selesai] ─▶ 12.2 Analisis Statis [selesai] ─▶ ► 12.3 Qt Quick Test ◄ ─▶ 12.4 Strategi
+                                                              (MENGUNCI perilaku agar bug tak kembali)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab (Arch)
+- **12.3.1** `TestCase` dan penamaan fungsi `test_` `[+ siklus init/cleanup, name/when/windowShown, qmltestrunner]`
+- **12.3.2** Assertion `[+ fuzzyCompare, skip, expectFail, ignoreWarning/failOnWarning, tes data-driven, tes regresi]`
+- **12.3.3** `tryCompare` dan sifat asinkron `[+ tryVerify, wait vs sleep, SignalSpy.wait, waitForPolish]`
+- **12.3.4** Simulasi input `[+ fokus dan jendela aktif, mouseDrag, touchEvent, objek sementara]`
+- **12.3.5** `SignalSpy` `[+ pola target dinamis, jebakan valid, alternatif C++ QSignalSpy]`
+- **12.3.6** `QUICK_TEST_MAIN` dan `ctest` `[+ QUICK_TEST_SOURCE_DIR, QUICK_TEST_MAIN_WITH_SETUP, format keluaran, opsi ctest, sandbox]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Qt Quick Test adalah kerangka uji unit untuk QML. Anda menulis tes sebagai **fungsi JavaScript di dalam tipe `TestCase`**, lalu menjalankannya lewat `qmltestrunner` (cepat, tanpa build) atau lewat executable sendiri yang memakai `QUICK_TEST_MAIN` (terintegrasi dengan `ctest`).
+
+Peran dalam Fase 12:
+- 12.1 mengajarkan menemukan bug dan 12.2 mencegah sebagian di awal.
+- 12.3 **mengunci** perilaku. Reproduksi minimal bug dari 12.1 menjadi **tes regresi** yang berjalan selamanya.
+- Tes adalah jaring pengaman akrobat: Anda berani merefaktor karena ada yang menangkap saat jatuh.
+
+## B. Konsep kunci dan filosofi
+
+**1. Tes adalah spesifikasi yang bisa dieksekusi.** Pola Arrange–Act–Assert:
+
+```
+ ARRANGE (siapkan)            ACT (lakukan)              ASSERT (periksa)
+ createTemporaryObject(...) ─▶ mouseClick / keyClick ─▶  compare / verify / spy.count
+```
+
+**2. Lima sifat tes yang baik (FIRST).**
+- **F**ast: cepat.
+- **I**ndependent: tidak bergantung pada tes lain.
+- **R**epeatable: hasil sama di mesin mana pun.
+- **S**elf-validating: lulus atau gagal tanpa dibaca manusia.
+- **T**imely: ditulis bersama atau segera setelah kodenya.
+
+**3. Determinisme.** Tes tidak boleh bergantung pada waktu tidur (`wait(500)`), urutan eksekusi, metrik font, jaringan, atau keadaan global. Setiap ketergantungan semacam itu adalah calon tes yang "kadang gagal" (*flaky*, dibahas di 12.4).
+
+**4. Isolasi: ruang operasi steril.** Tiap tes membuat objeknya sendiri dan membuangnya sesudahnya (`createTemporaryObject`). Tes tidak mewarisi sisa tes sebelumnya.
+
+**5. Uji perilaku publik, bukan jeroan.** Properti, signal, dan fungsi yang menjadi API komponen (Modul 5.1) adalah yang dijanjikan kepada pemakai. Itulah yang dikunci tes.
+
+**6. Siklus merah-hijau untuk bug.**
+
+```
+ bug ditemukan (12.1) ─▶ tulis tes yang MEREPRODUKSI bug ─▶ tes MERAH
+         ▲                                                      │
+         │                                                      ▼
+   tes tetap di suite ◄── tes HIJAU ◄── perbaiki kode ──────────┘
+```
+
+**7. Keamanan.** Tes menjalankan kode. Jalankan di mode `offscreen`, tanpa jaringan, tanpa rahasia, dan tanpa menyentuh konfigurasi asli Anda (`QStandardPaths::setTestModeEnabled`). Detailnya di 12.3.6.
+
+**Siklus hidup sebuah `TestCase`:**
+
+```
+ initTestCase()                          ← sekali, sebelum semua tes
+   │
+   ├─ untuk setiap fungsi test_x (urut abjad):
+   │     untuk setiap baris data (bila ada test_x_data):
+   │        init() ─▶ test_x(data) ─▶ cleanup()   ← objek sementara dibuang setelah cleanup
+   │
+ cleanupTestCase()                       ← sekali, setelah semua tes
+```
+
+## C. Persiapan lab (Arch Linux)
+
+```bash
+pacman -Ql qt6-declarative | grep -E 'qmltestrunner|QuickTest'
+export QTBIN=/usr/lib/qt6/bin        # sesuaikan dengan keluaran perintah di atas
+qtt() { "$QTBIN/qmltestrunner" -platform offscreen "$@"; }
+```
+
+**Bedah:**
+- `pacman -Ql ... | grep -E 'a|b'` memastikan `qmltestrunner` dan pustaka `QuickTest` ada di paket Anda.
+- `qtt() { ...; }` mendefinisikan fungsi shell pendek. `"$@"` meneruskan semua argumen. `-platform offscreen` menjalankan tanpa memunculkan jendela.
+
+Struktur lab (proyek baru `test-lab`):
+
+```
+test-lab/
+├── appkit/
+│   ├── AppButton.qml
+│   ├── Counter.qml
+│   └── Kotak.qml
+└── tests/
+    ├── tst_math.qml
+    ├── tst_kotak.qml
+    ├── tst_counter.qml
+    ├── tst_input.qml
+    └── tst_appbutton.qml
+```
+
+Tiga komponen yang akan diuji.
+
+**`appkit/AppButton.qml`** (stand-in untuk komponen Modul 5.1; sesuaikan bila milik Anda berbeda):
+
+```qml
+import QtQuick
+
+Rectangle {
+    id: root
+
+    property alias text: label.text
+    signal clicked
+
+    implicitWidth: label.implicitWidth + 24
+    implicitHeight: label.implicitHeight + 12
+    radius: 6
+    color: area.pressed ? "#2a6" : "#3b8"
+    opacity: enabled ? 1.0 : 0.4
+
+    Text {
+        id: label
+        objectName: "label"
+        anchors.centerIn: parent
+        color: "white"
+    }
+
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        onClicked: root.clicked()
+    }
+}
+```
+
+**Bedah:**
+- `property alias text: label.text` membuat `text` milik tombol menunjuk langsung ke teks label. Ini adalah API publik.
+- `signal clicked` mendeklarasikan sinyal milik tombol. Dibedakan dari `clicked` milik `MouseArea` yang ada di dalam.
+- `opacity: enabled ? 1.0 : 0.4` membuat tombol redup saat nonaktif. `enabled` adalah properti bawaan `Item`. Item nonaktif juga menonaktifkan anak-anaknya.
+- `onClicked: root.clicked()` meneruskan klik `MouseArea` menjadi sinyal tombol.
+
+**`appkit/Counter.qml`** (perilaku asinkron):
+
+```qml
+import QtQuick
+
+Item {
+    id: root
+
+    property int count: 0
+    property int batas: 3
+    property int interval: 20
+    readonly property bool running: timer.running
+    signal finished(int total)
+
+    function start() {
+        count = 0
+        timer.start()
+    }
+
+    Timer {
+        id: timer
+        interval: root.interval
+        repeat: true
+        onTriggered: {
+            root.count++
+            if (root.count >= root.batas) {
+                stop()
+                root.finished(root.count)
+            }
+        }
+    }
+}
+```
+
+**`appkit/Kotak.qml`** (versi *sudah diperbaiki* dari bug Modul 12.1):
+
+```qml
+import QtQuick
+
+Rectangle {
+    id: root
+
+    property bool besar: false
+
+    width: 100
+    height: besar ? 150 : width * 2
+    color: "steelblue"
+
+    function toggle() {
+        besar = !besar
+    }
+}
+```
+
+Bug 12.1 adalah `kotak.height = 150` yang memutus binding. Di sini perilaku dinyatakan sebagai data (`besar`), jadi binding `height` tetap hidup.
+
+---
+
+## 12.3.1 `TestCase` dan penamaan fungsi `test_`
+
+> *Setiap tes yang hijau adalah janji yang ditepati.*
+
+**Konsep.** `TestCase` mewarisi `Item`. Kerangka kerja menjalankan semua fungsi yang namanya diawali `test_`. Fungsi lain di dalamnya adalah pembantu biasa dan tidak dijalankan sebagai tes.
+
+**`tests/tst_math.qml`** (contoh kurikulum):
+
+```qml
+import QtQuick
+import QtTest
+
+TestCase {
+    name: "Matematika"
+
+    function test_tambah() { compare(2 + 2, 4) }
+    function test_panjang() { verify("qml".length === 3, "panjang harus 3") }
+}
+```
+
+**Bedah kata per kata:**
+- `import QtTest` mengimpor tipe `TestCase` dan `SignalSpy`.
+- `TestCase { ... }` adalah satu kumpulan tes. Satu berkas boleh memuat beberapa, dan program keluar setelah semuanya selesai.
+- `name: "Matematika"` adalah awalan nama di laporan (`Matematika::test_tambah()`).
+- `function test_tambah() { ... }` adalah satu tes. Awalan `test_` yang menjadikannya tes.
+- `compare(aktual, diharapkan, pesan?)` gagal bila nilainya berbeda.
+- `verify(kondisi, pesan?)` gagal bila kondisi salah.
+
+Jalankan:
+
+```bash
+qtt -input tests/tst_math.qml
+```
+
+Keluarannya kurang lebih:
+
+```
+********* Start testing of Matematika *********
+PASS   : Matematika::initTestCase()
+PASS   : Matematika::test_panjang()
+PASS   : Matematika::test_tambah()
+PASS   : Matematika::cleanupTestCase()
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 5ms
+********* Finished testing of Matematika *********
+```
+
+Perhatikan: `test_panjang` muncul sebelum `test_tambah`. Dokumentasi menyatakan fungsi **diurutkan menaik menurut nama**. Itu hanya urutan tampilan. **Jangan** menulis tes yang bergantung pada urutan ini.
+
+Ubah `compare(2 + 2, 4)` jadi `compare(2 + 2, 5)` untuk melihat tes gagal (bentuk persisnya bisa sedikit berbeda):
+
+```
+FAIL!  : Matematika::test_tambah() Compared values are not the same
+   Actual   (): 4
+   Expected (): 5
+   Loc: [.../tst_math.qml(7)]
+```
+
+**Siklus hidup (fungsi khusus).** Fungsi-fungsi ini dipanggil kerangka kerja bila Anda mendefinisikannya:
+
+```qml
+TestCase {
+    name: "Siklus"
+    function initTestCase()    { console.log("1) sekali, sebelum semua") }
+    function init()            { console.log("2) sebelum tiap tes") }
+    function test_a()          { console.log("   test_a") }
+    function test_b()          { console.log("   test_b") }
+    function cleanup()         { console.log("3) sesudah tiap tes") }
+    function cleanupTestCase() { console.log("4) sekali, setelah semua") }
+}
+```
+
+Urutannya: `1, (2, test_a, 3), (2, test_b, 3), 4`.
+- `init()` dan `cleanup()` berjalan di sekitar **setiap tes**. Untuk tes data-driven, di sekitar tiap baris data.
+- `initTestCase()` dan `cleanupTestCase()` berjalan **sekali**.
+
+**Properti pengendali `TestCase`:**
+
+| Properti | Fungsi |
+|---|---|
+| `name` | Nama di laporan (bawaan kosong) |
+| `when` | Tes baru berjalan saat bernilai `true` (bawaan `true`) |
+| `windowShown` | Menjadi `true` setelah jendela tampil. Dipakai sebagai `when: windowShown` untuk tes visual dan input. |
+| `running`, `completed` | Status eksekusi (hanya baca) |
+
+**Opsi lain untuk menjalankan tes dan tujuannya:**
+
+| Perintah | Tujuan |
+|---|---|
+| `qtt -input tests/tst_math.qml` | Satu berkas, umpan balik secepat kilat |
+| `qtt -input tests` | Semua `tst_*.qml` di folder, rekursif |
+| `qtt -input tests/tst_math.qml -functions` | Daftar fungsi tes yang tersedia |
+| `qtt -input tests/tst_math.qml Matematika::test_tambah` | Hanya satu fungsi (`NamaTestCase::fungsi`) |
+| `qtt -import build -input ...` | Menambah folder import untuk modul QML Anda |
+| Harness sendiri (`QUICK_TEST_MAIN`) | Integrasi `ctest` (12.3.6) |
+
+Fungsi yang diawali `benchmark_` dijalankan berulang oleh kerangka kerja benchmark Qt dan dilaporkan sebagai rata-rata waktu. Awalan `benchmark_once_` menjalankannya sekali. Topiknya masuk wilayah profiling (11.4).
+
+---
+
+## 12.3.2 Assertion
+
+> *Tes tanpa asersi hanyalah doa.*
+
+**Konsep.** Asersi adalah pernyataan yang harus benar. Bila salah, tes gagal. Dalam Qt Quick Test, asersi yang gagal **menghentikan fungsi tes itu**. Fungsi tes berikutnya tetap berjalan, dan `cleanup()` tetap dipanggil.
+
+| Fungsi | Padanan C++ | Gunakan untuk |
+|---|---|---|
+| `compare(a, b, pesan)` | `QCOMPARE` | Nilai harus persis sama |
+| `verify(kondisi, pesan)` | `QVERIFY` / `QVERIFY2` | Kondisi boolean |
+| `fuzzyCompare(a, b, delta, pesan)` | `qFuzzyCompare` + delta | Bilangan desimal dan warna (selisih ≤ delta) |
+| `fail(pesan)` | `QFAIL` | Gagalkan tes secara eksplisit |
+| `skip(pesan)` | `QSKIP` | Lewati tes (pada tes data-driven, hanya baris itu) |
+| `expectFail(tag, pesan)` | `QEXPECT_FAIL(..., Abort)` | Kegagalan yang diketahui, hentikan tes |
+| `expectFailContinue(tag, pesan)` | `QEXPECT_FAIL(..., Continue)` | Kegagalan diketahui, tes lanjut |
+| `warn(pesan)` | `qWarning` | Cetak peringatan |
+| `ignoreWarning(pesan)` | `QTest::ignoreMessage` | Peringatan **harus** muncul (tidak muncul = gagal) |
+| `failOnWarning(pola)` (Qt 6.3+) | `QTest::failOnWarning` | Setiap peringatan yang cocok = kegagalan |
+| `findChild(induk, objectName)` | n/a | Mengambil objek anak lewat `objectName` |
+| `grabImage(item)` | n/a | Cuplikan gambar item (cek piksel) |
+
+**Perluas `tests/tst_math.qml`:**
+
+```qml
+    // --- tes data-driven ---
+    function test_kali_data() {
+        return [
+            { tag: "positif", a: 3,  b: 4, hasil: 12 },
+            { tag: "nol",     a: 0,  b: 9, hasil: 0 },
+            { tag: "negatif", a: -2, b: 5, hasil: -10 }
+        ]
+    }
+    function test_kali(data) {
+        compare(data.a * data.b, data.hasil)
+    }
+
+    // --- desimal ---
+    function test_desimal() {
+        fuzzyCompare(0.1 + 0.2, 0.3, 1e-9, "selisih harus sangat kecil")
+    }
+
+    // --- kegagalan yang diketahui ---
+    function test_bug_diketahui() {
+        expectFail("", "BUG-17: belum diperbaiki")
+        compare(1 + 1, 3)
+    }
+
+    // --- lewati bersyarat ---
+    function test_khusus_linux() {
+        if (Qt.platform.os !== "linux")
+            skip("hanya diuji di Linux")
+        verify(true)
+    }
+```
+
+**Bedah:**
+- Fungsi `test_kali_data()` **mengembalikan array baris data**. Namanya = nama tes + `_data`. Fungsi `test_kali(data)` dijalankan **sekali per baris**, dengan baris itu sebagai parameter `data`.
+- Kolom `tag` bersifat khusus: dicetak saat baris itu gagal, sehingga Anda tahu baris mana yang bermasalah. Kolom lain bebas.
+- Dokumentasi juga menyediakan `init_data()` sebagai data bawaan untuk tes yang tak punya fungsi `_data` sendiri.
+- `fuzzyCompare(a, b, delta)` memerlukan `delta` (batas selisih). Dua argumen pertama juga bisa berupa warna.
+- `expectFail("", ...)`: argumen pertama adalah `tag`. Untuk tes yang bukan data-driven, harus string kosong. Seperti `QEXPECT_FAIL` di C++, kegagalan yang terjadi dihitung lulus (dilaporkan sebagai XFAIL), sedangkan bila tiba-tiba lulus dilaporkan sebagai XPASS dan dihitung gagal. Itu pengingat untuk menghapus tanda ketika bug sudah diperbaiki.
+- `skip(pesan)` melewati tes. Di laporan tampil sebagai SKIP.
+
+**Peringatan sebagai bagian dari kontrak.**
+
+```qml
+function test_peringatan_diharapkan() {
+    ignoreWarning("peringatan yang diharapkan")
+    console.warn("peringatan yang diharapkan")   // diserap. Bila TIDAK muncul, tes gagal.
+}
+```
+
+```qml
+function init() {
+    failOnWarning(/.?/)    // Qt >= 6.3: setiap peringatan jadi kegagalan, di semua tes
+}
+```
+
+- Pola `/.?/` hanya terlihat seperti RegExp JavaScript. Dokumentasi menyatakan polanya diteruskan ke `QRegularExpression`.
+- `ignoreWarning` mengalahkan `failOnWarning` bila keduanya cocok.
+- Pola `failOnWarning(/.?/)` di `init()` adalah cara paling murah untuk membuat tes **menangkap peringatan runtime** yang di 12.1.2 harus Anda baca manual. Peringatan seperti `Unable to assign` atau `Binding loop` berubah menjadi tes merah.
+
+**`tests/tst_kotak.qml`: tes regresi untuk bug 12.1.**
+
+```qml
+import QtQuick
+import QtTest
+import "../appkit"
+
+TestCase {
+    id: testCase
+    name: "Kotak"
+    width: 300
+    height: 300
+    visible: true
+    when: windowShown
+
+    Component { id: kotakComp; Kotak { } }
+
+    function test_tinggi_awal_dua_kali_lebar() {
+        const k = createTemporaryObject(kotakComp, testCase)
+        verify(k, "Kotak gagal dibuat")
+        compare(k.height, k.width * 2)
+    }
+
+    // REGRESI bug 12.1: assignment imperatif dulu memutus binding height
+    function test_binding_tetap_hidup_setelah_toggle() {
+        const k = createTemporaryObject(kotakComp, testCase)
+        k.toggle()
+        compare(k.height, 150)
+        k.toggle()
+        compare(k.height, 200)
+        k.width = 120
+        compare(k.height, 240)          // gagal bila binding terputus
+    }
+
+    function test_lebar_data() {
+        return [
+            { tag: "kecil",  w: 10,  h: 20 },
+            { tag: "sedang", w: 100, h: 200 },
+            { tag: "besar",  w: 250, h: 500 }
+        ]
+    }
+    function test_lebar(data) {
+        const k = createTemporaryObject(kotakComp, testCase, { width: data.w })
+        compare(k.height, data.h)
+    }
+}
+```
+
+**Bedah:**
+- `import "../appkit"` adalah *import direktori*: mengimpor semua tipe QML di folder itu berdasarkan nama berkas (`Kotak`, `AppButton`, `Counter`).
+- `Component { id: kotakComp; Kotak { } }` mendefinisikan *cetakan* objek tanpa membuatnya.
+- `createTemporaryObject(komponen, induk, properti)` membuat objek dari cetakan dan **menjamin ia dihancurkan setelah `cleanup()` selesai**, sekalipun tes gagal. Jika gagal membuat, mengembalikan `null`, itulah mengapa ada `verify(k)`.
+- `{ width: data.w }` adalah objek JavaScript yang menjadi nilai awal properti.
+
+**Mutation check (uji bahwa tes bisa merah).** Ganti `toggle()` di `Kotak.qml` dengan versi yang bug:
+
+```qml
+function toggle() { height = 150 }
+```
+
+Jalankan lagi `qtt -input tests/tst_kotak.qml`: `test_binding_tetap_hidup_setelah_toggle` harus **merah**. Kembalikan setelah itu. Tes yang tak pernah bisa merah bukan tes.
+
+**Pilihan lain untuk asersi:**
+
+| Pendekatan | Gunakan bila |
+|---|---|
+| `compare` | Nilai pasti (integer, string, boolean) |
+| `fuzzyCompare` | Desimal, warna, ukuran hasil layout |
+| `verify(kondisi, pesan)` | Hubungan, bukan nilai (`a < b`, `obj !== null`) |
+| `try { ... } catch (e) { ... }` | Tes bahwa sebuah fungsi **melempar** galat |
+| `grabImage(item).pixel(x, y)` | Pemeriksaan visual. Rapuh antar GPU/font, pakai hemat dan hanya bila perlu. |
+
+---
+
+## 12.3.3 `tryCompare` dan sifat asinkron
+
+> *Sabar bukan menunggu, melainkan memeriksa dengan cerdas.*
+
+**Konsep.** Banyak hal di QML tidak terjadi seketika: timer, animasi, pemuatan gambar, jaringan, signal yang diantre. `compare` memeriksa **sekali, sekarang**. `tryCompare` memeriksa **berulang sambil memproses event** sampai nilainya cocok atau waktu habis (bawaan 5000 ms).
+
+```
+ tes: tryCompare(c, "count", 3)
+      │
+      ├─ cek: count=1 ≠ 3 ─▶ proses event ─▶ timer berdetak
+      ├─ cek: count=2 ≠ 3 ─▶ proses event ─▶ timer berdetak
+      ├─ cek: count=3 = 3 ✓  ─▶ LULUS (sebelum timeout)
+      └─ bila tak pernah 3 dalam 5000 ms ─▶ GAGAL
+```
+
+**`tests/tst_counter.qml`:**
+
+```qml
+import QtQuick
+import QtTest
+import "../appkit"
+
+TestCase {
+    id: testCase
+    name: "Counter"
+    width: 100
+    height: 100
+    visible: true
+    when: windowShown
+
+    Component { id: counterComp; Counter { } }
+
+    SignalSpy { id: finishedSpy; signalName: "finished" }
+
+    function test_menghitung_sampai_batas() {
+        const c = createTemporaryObject(counterComp, testCase, { batas: 3, interval: 10 })
+        verify(c)
+        compare(c.count, 0)
+        c.start()
+        tryCompare(c, "count", 3)
+        compare(c.running, false)
+    }
+
+    function test_sinyal_finished_membawa_total() {
+        const c = createTemporaryObject(counterComp, testCase, { batas: 2, interval: 10 })
+        finishedSpy.target = c
+        finishedSpy.clear()
+        c.start()
+        finishedSpy.wait(1000)
+        compare(finishedSpy.count, 1)
+        compare(finishedSpy.signalArguments[0][0], 2)
+    }
+}
+```
+
+**Bedah:**
+- `c.start()` hanya menjadwalkan timer. Pada baris berikutnya `count` masih `0`. `compare(c.count, 3)` di sini akan gagal.
+- `tryCompare(c, "count", 3)` memantau properti `count` pada objek `c` sampai bernilai `3`.
+- `compare(c.running, false)` aman dipakai sesudahnya. Handler timer berjalan atomik: `count` naik, `stop()` dipanggil, lalu event berikutnya baru diproses.
+- `finishedSpy.wait(1000)` menunggu sinyal `finished` sampai 1000 ms dan menggagalkan tes bila tak datang.
+- `signalArguments[0][0]` adalah argumen pertama dari emisi pertama.
+
+**Fungsi tunggu lain:**
+
+| Fungsi | Perilaku | Gunakan untuk |
+|---|---|---|
+| `tryCompare(obj, "prop", nilai, timeout)` | Ulangi cek properti, proses event | Properti berubah secara asinkron |
+| `tryVerify(function() { return ... }, timeout)` | Ulangi kondisi bebas | Kondisi majemuk |
+| `spy.wait(timeout)` | Tunggu sebuah sinyal | Peristiwa yang ditandai sinyal |
+| `wait(ms)` | Tunggu, **proses event** | Jeda singkat untuk efek yang tak bisa diamati. **Hindari.** |
+| `sleep(ms)` | Tidur, **tanpa** proses event | Hampir tak pernah tepat |
+| `waitForRendering(item, timeout)` | Tunggu item benar-benar dirender | Tes visual |
+| `waitForPolish(item, timeout)` (6.5+) | Tunggu layout/polish selesai | Setelah mengubah properti yang memicu layout |
+| `isPolishScheduled(item)` | Apakah polish masih tertunda | Mendiagnosis |
+
+**Kapan `tryVerify`, bukan `tryCompare`.** Dokumentasi memberi contoh: `listView.currentItem` bisa `null` sebentar, jadi `tryCompare(listView.currentItem, "text", "Hello")` akan melempar galat. Pola yang benar:
+
+```qml
+tryVerify(function() { return listView.currentItem })
+compare(listView.currentItem.text, "Hello")
+```
+
+**Jebakan `wait(ms)`:** dokumentasi mencatat bahwa `wait` memakai timer presisi, sedangkan `Timer` dan animasi di QML bisa memakai timer kasar dengan penyimpangan sekitar 5%. Tes yang menunggu "sedikit lebih lama dari timer" akan kadang gagal di mesin yang sibuk.
+
+**Pilihan lain untuk logika yang sama (menunggu hitungan selesai):**
+
+| Opsi | Kode | Catatan |
+|---|---|---|
+| A. `tryCompare` | `tryCompare(c, "count", 3)` | Ringkas, eksplisit, disarankan |
+| B. `tryVerify` | `tryVerify(function() { return c.count === 3 })` | Untuk kondisi majemuk |
+| C. `SignalSpy.wait` | `finishedSpy.wait(1000)` | Menunggu *peristiwa*, bukan nilai |
+| D. `wait(300)` lalu `compare` | `wait(300); compare(c.count, 3)` | **Rapuh**: tergantung kecepatan mesin |
+
+---
+
+## 12.3.4 Simulasi input
+
+> *Uji seperti pengguna, bukan seperti pemrogram.*
+
+**Konsep.** Qt Quick Test dapat mengirim klik, gerakan, roda, sentuhan, dan tombol keyboard. Event dikirim **lewat jendela**, melewati proses *hit-testing* normal. Karena itu perilakunya sama dengan pengguna nyata. Jika item Anda tertutup item lain, event akan dikirim ke item yang menutupinya.
+
+Syaratnya (dokumentasi): **event hanya dapat diantar setelah jendela utama tampil.** Karena itu pakai `when: windowShown`.
+
+**Fungsi input:**
+
+| Fungsi | Gunanya |
+|---|---|
+| `mouseClick(item, x, y, tombol, modifier, delay)` | Klik. Bila `x`,`y` tak diberikan: pusat item. |
+| `mousePress` / `mouseRelease` / `mouseMove` | Langkah klik secara terpisah |
+| `mouseDoubleClickSequence(...)` | Urutan lengkap klik ganda |
+| `mouseDrag(item, x, y, dx, dy, ...)` | Seret |
+| `mouseWheel(item, x, y, xDelta, yDelta, ...)` | Roda (delta dalam seperdelapan derajat) |
+| `keyClick(tombol, modifier, delay)` | Ketik. Tombol berupa `Qt.Key_*` atau string 1 karakter |
+| `keyPress` / `keyRelease` | Tekan atau lepas. Setiap `keyPress` harus dilepas. |
+| `keySequence(urutan)` | Pintasan standar atau urutan hingga 4 tombol |
+| `touchEvent(item)` | Mulai urutan sentuhan, lalu `.press()`, `.move()`, `.release()`, `.commit()` |
+
+**`tests/tst_input.qml`:**
+
+```qml
+import QtQuick
+import QtTest
+
+TestCase {
+    id: testCase
+    name: "Input"
+    width: 200
+    height: 100
+    visible: true
+    when: windowShown
+
+    Component { id: inputComp; TextInput { width: 100; height: 20 } }
+
+    Component {
+        id: dragComp
+        Rectangle {
+            id: box
+            width: 40; height: 40; color: "tomato"
+            MouseArea { anchors.fill: parent; drag.target: box }
+        }
+    }
+
+    function test_ketik_teks() {
+        const ti = createTemporaryObject(inputComp, testCase)
+        verify(ti)
+        ti.forceActiveFocus()
+        keyClick("q")
+        keyClick("m")
+        keyClick("l")
+        compare(ti.text, "qml")
+        keyClick(Qt.Key_Backspace)
+        compare(ti.text, "qm")
+    }
+
+    function test_seret_menggeser_kotak() {
+        const box = createTemporaryObject(dragComp, testCase, { x: 10, y: 10 })
+        mouseDrag(box, 20, 20, 30, 15)
+        verify(box.x > 10, "kotak harus bergeser ke kanan")
+        verify(box.y > 10, "kotak harus bergeser ke bawah")
+    }
+}
+```
+
+**Bedah:**
+- `keyClick` mengirim ke **item yang sedang fokus**, bukan ke item tertentu. Karena itu `ti.forceActiveFocus()` dipanggil dulu.
+- `mouseDrag(box, 20, 20, 30, 15)` menyeret mulai dari titik (20, 20) *di dalam* `box` sejauh dx=30, dy=15.
+- `drag.target: box` membuat `MouseArea` menggeser `box`.
+- Asersi memakai `>`, bukan `==`, supaya tidak rapuh terhadap ambang drag atau pembulatan.
+
+**Jendela lain mencuri fokus?** Bila tes Anda membuat jendela lain, pastikan jendela `TestCase` aktif, seperti saran dokumentasi:
+
+```qml
+testCase.Window.window.requestActivate()
+tryCompare(testCase.Window.window, "active", true)
+```
+
+**Aturan praktis tes input:**
+- **Set ukuran eksplisit** pada item yang diklik. Jangan bergantung pada ukuran implisit yang tergantung font: `{ text: "OK", width: 80, height: 30 }`. Tes yang lulus di mesin Anda tetapi gagal di CI karena font berbeda adalah kasus klasik.
+- Gunakan `-eventdelay <ms>` pada baris perintah untuk memperlambat simulasi saat mendiagnosis. Opsi ini berasal dari Qt Test dan juga ada di `-keydelay`, `-mousedelay`.
+- Untuk menguji *kabel* (klik terhubung ke sinyal), gunakan `mouseClick`. Memanggil `button.clicked()` langsung hanya menguji sinyalnya, tidak jalur input.
+
+---
+
+## 12.3.5 `SignalSpy`
+
+> *Kadang yang penting bukan apa yang terjadi, melainkan apa yang dikabarkan.*
+
+**Konsep.** `SignalSpy` adalah mata-mata yang memasang diri pada satu sinyal dan mencatat setiap kemunculannya.
+
+| Anggota | Fungsi |
+|---|---|
+| `target` | Objek yang sinyalnya diamati (dapat diubah saat berjalan) |
+| `signalName` | Nama sinyal |
+| `count` | Berapa kali sinyal muncul sejak `clear()` terakhir (hanya baca) |
+| `signalArguments` | Daftar argumen tiap emisi (hanya baca) |
+| `valid` | `true` bila terhubung ke sinyal dengan sukses |
+| `clear()` | Reset `count` dan `signalArguments`. Tidak mengubah `valid`. |
+| `wait(timeout)` | Tunggu sinyal berikutnya. Bila sudah muncul sebelumnya, kembali segera. Bawaan 5000 ms. |
+
+**`tests/tst_appbutton.qml`** (tes inti untuk latihan kurikulum):
+
+```qml
+import QtQuick
+import QtTest
+import "../appkit"
+
+TestCase {
+    id: testCase
+    name: "AppButton"
+    width: 200
+    height: 100
+    visible: true
+    when: windowShown
+
+    Component { id: buttonComp; AppButton { } }
+
+    SignalSpy { id: clickedSpy; signalName: "clicked" }
+
+    function init() {
+        clickedSpy.clear()
+    }
+
+    function test_nilai_awal() {
+        const btn = createTemporaryObject(buttonComp, testCase)
+        verify(btn, "AppButton gagal dibuat")
+        compare(btn.text, "")
+        compare(btn.enabled, true)
+    }
+
+    function test_klik_memancarkan_clicked() {
+        const btn = createTemporaryObject(buttonComp, testCase,
+                                          { text: "OK", width: 80, height: 30 })
+        verify(btn)
+        clickedSpy.target = btn
+        verify(clickedSpy.valid, "SignalSpy tidak terhubung ke 'clicked'")
+        mouseClick(btn)
+        compare(clickedSpy.count, 1)
+    }
+
+    function test_nonaktif_tidak_memancarkan_clicked() {
+        const btn = createTemporaryObject(buttonComp, testCase,
+                                          { text: "OK", width: 80, height: 30, enabled: false })
+        clickedSpy.target = btn
+        verify(clickedSpy.valid)
+        mouseClick(btn)
+        compare(clickedSpy.count, 0)
+    }
+
+    function test_klik_di_luar_area_diabaikan() {
+        const btn = createTemporaryObject(buttonComp, testCase,
+                                          { text: "OK", width: 80, height: 30 })
+        clickedSpy.target = btn
+        mouseClick(btn, 120, 10)          // x=120 berada di luar tombol (lebar 80)
+        compare(clickedSpy.count, 0)
+    }
+
+    function test_banyak_klik_data() {
+        return [
+            { tag: "satu klik",  n: 1 },
+            { tag: "lima klik",  n: 5 }
+        ]
+    }
+    function test_banyak_klik(data) {
+        const btn = createTemporaryObject(buttonComp, testCase,
+                                          { text: "OK", width: 80, height: 30 })
+        clickedSpy.target = btn
+        for (let i = 0; i < data.n; ++i)
+            mouseClick(btn)
+        compare(clickedSpy.count, data.n)
+    }
+
+    function test_nonaktif_tampil_redup() {
+        const btn = createTemporaryObject(buttonComp, testCase, { enabled: false })
+        fuzzyCompare(btn.opacity, 0.4, 0.001)
+    }
+}
+```
+
+**Bedah kata per kata:**
+- `SignalSpy { id: clickedSpy; signalName: "clicked" }` dibuat sekali. `target` diisi per tes karena objek tombol dibuat per tes.
+- `init()` memanggil `clickedSpy.clear()` sebelum setiap tes agar hitungan selalu mulai dari nol.
+- `clickedSpy.target = btn` memasang spy ke objek tombol yang baru dibuat.
+- `verify(clickedSpy.valid, ...)` memastikan spy benar-benar terhubung. **Ini sangat penting**, lihat jebakan di bawah.
+- `mouseClick(btn)` mengeklik pusat tombol lewat jalur input nyata.
+- `mouseClick(btn, 120, 10)` mengeklik di koordinat (120, 10) relatif ke tombol, yaitu di luar tombol berukuran 80×30.
+- `fuzzyCompare(btn.opacity, 0.4, 0.001)` membandingkan bilangan desimal dengan toleransi.
+
+Jalankan:
+
+```bash
+qtt -input tests/tst_appbutton.qml
+```
+
+**Jebakan terbesar: spy yang buta.** Bila `signalName` salah ketik (misalnya `"clicke"`), `valid` bernilai `false` dan `count` selamanya `0`. Tes seperti `compare(spy.count, 0)` lalu lulus **secara semu**. Karena itu **selalu** `verify(spy.valid)` terutama pada tes negatif (yang mengharapkan nol). Tes `test_klik_di_luar_area_diabaikan` di atas sengaja memakai spy yang sama dengan tes positif. Pasangan itu yang membuktikan spy bekerja.
+
+**Pilihan lain untuk logika yang sama (memeriksa bahwa klik memancarkan `clicked`):**
+
+| Opsi | Kode | Catatan |
+|---|---|---|
+| A. `SignalSpy` | `clickedSpy.target = btn; mouseClick(btn); compare(clickedSpy.count, 1)` | Standar, ada `signalArguments` dan `wait` |
+| B. `connect` manual | lihat di bawah | Tanpa tipe tambahan, cocok untuk sekali pakai |
+| C. Memanggil sinyal langsung | `btn.clicked()` | Hanya menguji sinyal itu sendiri, **bukan** jalur input |
+| D. C++ `QSignalSpy` | lihat di bawah | Untuk tes di sisi C++ |
+
+Opsi B:
+
+```qml
+property int manual: 0
+
+function test_connect_manual() {
+    const btn = createTemporaryObject(buttonComp, testCase, { text: "OK", width: 80, height: 30 })
+    const pencatat = () => manual++
+    btn.clicked.connect(pencatat)
+    mouseClick(btn)
+    btn.clicked.disconnect(pencatat)
+    compare(manual, 1)
+}
+```
+
+Opsi D, tes Qt Test di C++ (executable terpisah yang ditautkan ke `Qt6::Test` dan `Qt6::Quick`):
+
+```cpp
+#include <QtTest>
+#include <QQuickView>
+#include <QQuickItem>
+
+class TestAppButton : public QObject
+{
+    Q_OBJECT
+private slots:
+    void klik_memancarkan_clicked()
+    {
+        QQuickView view;
+        view.setSource(QUrl::fromLocalFile(QStringLiteral(APPKIT_DIR "/AppButton.qml")));
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+        QQuickItem *btn = view.rootObject();
+        QVERIFY(btn);
+        QSignalSpy spy(btn, SIGNAL(clicked()));
+        QVERIFY(spy.isValid());
+
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(btn->width() / 2, btn->height() / 2));
+        QCOMPARE(spy.count(), 1);
+    }
+};
+
+QTEST_MAIN(TestAppButton)
+#include "tst_appbutton_cpp.moc"
+```
+
+- `APPKIT_DIR` adalah makro hasil `target_compile_definitions`. Nama `.moc` mengikuti nama berkas `.cpp`-nya.
+- `SIGNAL(clicked())` berbasis string dipakai karena sinyal didefinisikan di QML dan tidak ada saat kompilasi. Clazy (12.2.5) mungkin memberi peringatan, dan di sini itu wajar.
+- Pilih QML-nya untuk tes komponen. Pilih C++ untuk tes logika C++ murni atau integrasi.
+
+---
+
+## 12.3.6 `QUICK_TEST_MAIN` dan `ctest`
+
+> *Disiplin yang bisa dijalankan siapa saja dengan satu perintah.*
+
+**Konsep.** `qmltestrunner` bagus untuk iterasi cepat. Untuk proyek, Anda membuat **executable tes sendiri** yang memuat harness Qt Quick Test, lalu mendaftarkannya ke CTest.
+
+```
+   tst_*.qml ──▶ [ tst_appkit ] ◄── QUICK_TEST_MAIN ──▶ keluaran teks / JUnit XML / TAP
+                       ▲                                     │
+        ctest ─────────┘                                     ▼
+   (daftar via add_test)                               kode keluar 0 = lulus
+```
+
+**`CMakeLists.txt` (akar):**
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(TestLab LANGUAGES CXX)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Qml QuickTest)
+qt_standard_project_setup(REQUIRES 6.8)
+
+enable_testing()
+add_subdirectory(tests)
+```
+
+**`tests/tst_main.cpp`:**
+
+```cpp
+#include <QtQuickTest>
+QUICK_TEST_MAIN(appkit)
+```
+
+**`tests/CMakeLists.txt`:**
+
+```cmake
+qt_add_executable(tst_appkit tst_main.cpp)
+
+target_compile_definitions(tst_appkit PRIVATE
+    QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+target_link_libraries(tst_appkit PRIVATE Qt6::QuickTest Qt6::Qml)
+
+add_test(NAME tst_appkit
+    COMMAND tst_appkit
+        -o ${CMAKE_BINARY_DIR}/tst_appkit.junit.xml,junitxml
+        -o -,txt)
+
+set_tests_properties(tst_appkit PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 120
+    LABELS "qml;unit")
+```
+
+**Bedah kata per kata:**
+- `enable_testing()` (di akar) mengaktifkan CTest. Tanpa ini, `add_test` tidak terdaftar.
+- `find_package(Qt6 ... COMPONENTS Qml QuickTest)` mencari modul. Dokumentasi memakai keduanya.
+- `QUICK_TEST_MAIN(appkit)` menghasilkan fungsi `main()` lengkap. `appkit` adalah pengenal unik kumpulan tes ini.
+- `QUICK_TEST_SOURCE_DIR="..."` memberi tahu harness folder yang dipindai **rekursif** untuk berkas `tst_*.qml`. Tanpa definisi ini, harness memindai **direktori kerja** (biasanya folder tempat executable, yaitu folder build), dan tes Anda "tidak ditemukan".
+- `target_link_libraries(... Qt6::QuickTest Qt6::Qml)` menautkan pustaka harness.
+- `add_test(NAME ... COMMAND ...)` mendaftarkan executable sebagai tes. Nama target di `COMMAND` otomatis diganti dengan path hasil build-nya.
+- `-o berkas,format` menulis hasil ke berkas dalam format tertentu. `-o -,txt` menulis teks ke stdout (`-` berarti stdout). Opsi pertama boleh diulang, tetapi hanya satu yang boleh ke stdout.
+- `set_tests_properties(... ENVIRONMENT ...)` menetapkan variabel lingkungan hanya untuk tes ini. `TIMEOUT` membatasi detik. `LABELS` memberi label untuk memfilter.
+
+**Bangun dan jalankan:**
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+- `ctest --test-dir build` menjalankan CTest di folder build (CMake ≥ 3.20).
+- `--output-on-failure` mencetak keluaran tes hanya bila gagal.
+
+**Menjalankan sebagian saja.** Executable tes menerima opsi Qt Test:
+
+```bash
+./build/tests/tst_appkit -platform offscreen -functions
+./build/tests/tst_appkit -platform offscreen -input "$PWD/tests/tst_appbutton.qml"
+./build/tests/tst_appkit -platform offscreen AppButton::test_klik_memancarkan_clicked
+```
+
+Untuk *shadow build* (folder build terpisah), dokumentasi meminta `-input` memakai **path absolut**.
+
+**Opsi baris perintah executable tes** (dari dokumentasi Qt Test/Qt Quick Test):
+
+| Opsi | Tujuan |
+|---|---|
+| `-platform offscreen` | Jalankan tanpa jendela di layar |
+| `-input <folder atau berkas>` | Ganti sumber tes saat runtime |
+| `-import <folder>` | Tambah folder import QML |
+| `-functions` | Daftar fungsi tes |
+| `NamaTestCase::fungsi` | Jalankan satu fungsi |
+| `-o berkas,format` | Format: `txt`, `csv`, `junitxml`, `xml`, `lightxml`, `teamcity`, `tap` |
+| `-silent`, `-v1`, `-v2`, `-vs` | Tingkat detail log |
+| `-eventdelay`, `-keydelay`, `-mousedelay` | Jeda simulasi input (ms) |
+| `-maxwarnings n` | Batas jumlah peringatan (0 = tak terbatas, bawaan 2000) |
+| `-nocrashhandler` | Matikan penangan crash agar bisa di-debug |
+
+**Variabel lingkungan:**
+
+| Variabel | Fungsi |
+|---|---|
+| `QT_QPA_PLATFORM=offscreen` | Sama dengan `-platform offscreen` |
+| `QTEST_FUNCTION_TIMEOUT=ms` | Batas waktu satu fungsi tes (bawaan 5 menit), lewat itu tes dihentikan seperti crash |
+| `QTEST_FATAL_FAIL=1` | Kegagalan pertama menghentikan seluruh eksekusi (Qt 6.1+). Berguna untuk memasang `gdb` pada kegagalan sesekali (12.1.6). |
+| `QTEST_DISABLE_CORE_DUMP`, `QTEST_DISABLE_STACK_DUMP` | Matikan core dump atau stack dump saat crash |
+
+**Opsi `ctest` yang berguna:**
+
+| Perintah | Tujuan |
+|---|---|
+| `ctest --test-dir build --output-on-failure` | Jalankan semua, tampilkan keluaran yang gagal |
+| `ctest ... -R appkit` | Hanya tes yang namanya cocok regex |
+| `ctest ... -L unit` | Hanya tes berlabel `unit` |
+| `ctest ... -j4` | Paralel |
+| `ctest ... --rerun-failed` | Ulangi hanya yang gagal tadi |
+| `ctest ... --repeat until-fail:20` | Ulangi sampai gagal (mencari tes *flaky*, dibahas di 12.4) |
+| `ctest ... --timeout 60` | Batas waktu bawaan per tes |
+
+**`QUICK_TEST_MAIN_WITH_SETUP`: menjalankan C++ sebelum tes QML.** Ganti `tst_main.cpp`:
+
+```cpp
+#include <QtQuickTest>
+#include <QQmlEngine>
+#include <QStandardPaths>
+
+class Setup : public QObject
+{
+    Q_OBJECT
+public slots:
+    void applicationAvailable()
+    {
+        // Jangan menyentuh konfigurasi/cache asli pengguna selama tes
+        QStandardPaths::setTestModeEnabled(true);
+    }
+
+    void qmlEngineAvailable(QQmlEngine *engine)
+    {
+        Q_UNUSED(engine)   // di sini: addImportPath(), daftarkan tipe C++, context property
+    }
+
+    void cleanupTestCase() { }
+};
+
+QUICK_TEST_MAIN_WITH_SETUP(appkit, Setup)
+
+#include "tst_main.moc"
+```
+
+**Bedah:**
+- Kerangka kerja memanggil slot dengan **nama tetap**. `applicationAvailable()` dipanggil tepat setelah objek aplikasi dibuat dan sebelum mesin QML ada. `qmlEngineAvailable(QQmlEngine *)` dipanggil **sekali untuk setiap berkas tes QML**, jadi setiap berkas punya mesin QML sendiri. `cleanupTestCase()` dipanggil setelah eksekusi selesai.
+- `QStandardPaths::setTestModeEnabled(true)` mengalihkan lokasi tulis standar ke area uji supaya tes tidak merusak data asli.
+- `#include "tst_main.moc"`: karena `Q_OBJECT` didefinisikan di berkas `.cpp`, AUTOMOC menghasilkan `tst_main.moc` yang harus di-include. Nama mengikuti nama berkas.
+
+**Pola resmi untuk proyek nyata: uji melalui modul.** Dokumentasi menyarankan memisahkan tes dari logika aplikasi dan membuat modul QML sebagai pustaka yang ditautkan ke tes:
+
+```cmake
+# appkit/CMakeLists.txt
+qt_add_library(AppKit STATIC)
+qt_add_qml_module(AppKit URI AppKit QML_FILES AppButton.qml Counter.qml Kotak.qml)
+
+# tests/CMakeLists.txt
+target_link_libraries(tst_appkit PRIVATE Qt6::QuickTest Qt6::Qml AppKit AppKitplugin)
+```
+
+Lalu tes memakai `import AppKit` sebagai ganti `import "../appkit"`. Keuntungannya: tes menjalankan kode yang sama dengan produksi (termasuk kompilasi QML). Lab ini memakai *import direktori* demi kesederhanaan dan umpan balik cepat dengan `qmltestrunner`.
+
+**Menjalankan tes dalam sandbox** (pola dasar bubblewrap, seperti di 12.2.1; tanpa jaringan dan hanya-baca):
+
+```bash
+bwrap --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 \
+      --symlink usr/bin /bin --ro-bind /etc/fonts /etc/fonts \
+      --proc /proc --dev /dev --tmpfs /tmp --unshare-all --die-with-parent \
+      --ro-bind "$PWD" /work --chdir /work \
+      ./build/tests/tst_appkit -platform offscreen -input /work/tests
+```
+
+- `--ro-bind /etc/fonts` memberi konfigurasi font. Tanpa font, ukuran teks bisa nol dan tes input gagal.
+- `-input /work/tests` diperlukan karena path yang ditanam saat kompilasi (`QUICK_TEST_SOURCE_DIR`) tidak ada di dalam sandbox.
+- Jalankan dulu tanpa sandbox untuk memastikan semuanya hijau. Sandbox sebaiknya dipakai untuk kode yang tidak Anda percayai.
+
+**Sambungkan ke skrip pemeriksa 12.2.6.** Tambahkan ke `tools/check.sh`:
+
+```bash
+echo "==> uji (ctest, offscreen)"
+ctest --test-dir "$BUILD" --output-on-failure || rc=1
+```
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| Tes unit | Pemeriksaan otomatis atas satu unit kecil dan terisolasi |
+| Test case / test function | Kumpulan tes (`TestCase`) dan satu tes di dalamnya (`test_...`) |
+| Asersi | Pernyataan yang harus benar: `compare`, `verify` |
+| Fixture | Penyiapan dan pembersihan tes: `init`, `cleanup`, `initTestCase`, `cleanupTestCase` |
+| Tes data-driven | Satu fungsi tes dijalankan untuk banyak baris data (`_data`) |
+| Tag | Label baris data yang dicetak saat baris itu gagal |
+| Tes regresi | Tes yang mencegah bug lama kembali |
+| Asinkron | Hasil baru ada nanti, setelah event diproses |
+| Event loop | Mekanisme yang memproses event. `tryCompare` dan `wait` memprosesnya, `sleep` tidak. |
+| Polling | Memeriksa berulang sampai kondisi terpenuhi |
+| SignalSpy | Pencatat kemunculan sinyal |
+| Harness | Program pengelola yang menemukan dan menjalankan tes (`QUICK_TEST_MAIN`) |
+| Test runner | Program yang menjalankan berkas tes (`qmltestrunner`) |
+| Headless / offscreen | Menjalankan GUI tanpa layar nyata |
+| XFAIL / XPASS | Gagal yang diharapkan (dihitung lulus) / lulus yang tak diharapkan (dihitung gagal) |
+| SKIP | Tes dilewati |
+| JUnit XML / TAP | Format laporan mesin yang dipahami banyak sistem CI |
+| CTest | Pelari tes bawaan CMake |
+| Flaky test | Tes yang kadang lulus kadang gagal tanpa perubahan kode |
+| Mutation check | Merusak kode sengaja untuk memastikan tes menjadi merah |
+
+## E. Hubungan dengan modul lain
+
+```
+ Prasyarat                            Modul 12.3                  Lanjutan
+ ─────────                            ──────────                  ────────
+ 3.x Properti, binding, signal  ─┐
+ 5.1 Komponen sebagai API       ─┤
+ 6.x/7.x Animasi, Timer, Loader ─┼─▶  Qt Quick Test  ──────────┬─▶ 12.4 Piramida uji, headless, CI,
+ 8.3 CMake                      ─┤                             │        tes flaky, cakupan
+ 10.x Interop C++ (Setup/engine)─┤                             └─▶ pemeliharaan: tes jadi dokumentasi hidup
+ 12.1 Reproduksi bug            ─┤
+ 12.2 Lint tes dan skrip check  ─┘
+```
+
+- **12.1:** setiap bug yang direproduksi di debugging menjadi tes regresi.
+- **12.2:** `qmllint` juga berlaku untuk berkas tes. `tools/check.sh` kini memanggil `ctest`.
+- **12.4:** menaruh tes ini dalam strategi berlapis (piramida), menjalankannya headless di CI, dan menangani tes yang tidak stabil.
+
+## F. Sumber referensi
+
+**Qt Quick Test dan Qt Test (Qt 6.12)**
+- Qt Quick Test: https://doc.qt.io/qt-6/qtquicktest-index.html
+- Tipe QML Qt Quick Test: https://doc.qt.io/qt-6/qttest-qmlmodule.html
+- `TestCase`: https://doc.qt.io/qt-6/qml-qttest-testcase.html
+- `SignalSpy`: https://doc.qt.io/qt-6/qml-qttest-signalspy.html
+- `TouchEventSequence`: https://doc.qt.io/qt-6/qml-qttest-toucheventsequence.html
+- C++ API Qt Quick Test (`QUICK_TEST_MAIN`): https://doc.qt.io/qt-6/qtquicktest-module.html
+- `QUICK_TEST_MAIN_WITH_SETUP`: https://doc.qt.io/qt-6/qquicktest.html#QUICK_TEST_MAIN_WITH_SETUP
+- Qt Test Overview (opsi baris perintah, variabel lingkungan): https://doc.qt.io/qt-6/qtest-overview.html
+- Qt Test Best Practices: https://doc.qt.io/qt-6/qttest-best-practices.html
+- Qt Test Tutorial: https://doc.qt.io/qt-6/qtest-tutorial.html
+- Membuat objek secara dinamis: https://doc.qt.io/qt-6/qtqml-javascript-dynamicobjectcreation.html
+- `Component`: https://doc.qt.io/qt-6/qml-qtqml-component.html
+- `QQmlEngine`: https://doc.qt.io/qt-6/qqmlengine.html
+- `QStandardPaths` (mode uji): https://doc.qt.io/qt-6/qstandardpaths.html
+- Build dengan CMake: https://doc.qt.io/qt-6/cmake-manual.html
+- Qt Creator, membangun dan menjalankan tes: https://doc.qtcreator/creator-how-to-build-and-run-tests.html
+- Format JUnit: https://junit.org/ · TAP: https://testanything.org
+
+**CMake dan CTest**
+- `ctest`: https://cmake.org/cmake/help/latest/manual/ctest.1.html
+- `add_test`: https://cmake.org/cmake/help/latest/command/add_test.html
+- `set_tests_properties`: https://cmake.org/cmake/help/latest/command/set_tests_properties.html
+- `enable_testing`: https://cmake.org/cmake/help/latest/command/enable_testing.html
+
+Halaman dokumentasi Qt di atas yang bagian dasarnya (Qt Quick Test, `TestCase`, `SignalSpy`, Qt Test Overview) sudah saya buka dan periksa saat menyusun materi ini. Sisanya adalah halaman resmi yang stabil, dan satu tautan Qt Creator di atas mungkin perlu Anda periksa ulang ejaannya di dokumentasi Qt Creator (`https://doc.qt.io/qtcreator/creator-how-to-build-and-run-tests.html`). Beri tahu saya bila ada yang berubah atau tak terbuka.
+
+## G. Tips dan praktik terbaik
+
+1. **Satu tes, satu alasan gagal.** Nama deskriptif: `test_klik_memancarkan_clicked`, bukan `test1`.
+2. **Selalu pakai `createTemporaryObject`.** Objek dibuang bahkan saat tes gagal.
+3. **Tes regresi lebih dulu.** Tulis tes yang merah untuk bug, lalu perbaiki.
+4. **Lakukan *mutation check*.** Rusak kode dengan sengaja sekali-sekali untuk memastikan tes benar-benar bisa merah.
+5. **Gunakan `tryCompare` dan `SignalSpy.wait`, bukan `wait(ms)`.**
+6. **Set ukuran eksplisit** pada item yang diuji input. Jangan bergantung pada font.
+7. **Jadikan peringatan sebagai kegagalan** dengan `failOnWarning(/.?/)` di `init()` (Qt 6.3+).
+8. **Cepat dan lokal:** `qtt -input tests/xxx.qml` selagi menulis, `ctest` penuh sebelum commit dan di CI.
+9. **Lint berkas tes juga** (`qmllint tests/*.qml`).
+10. **Kunci versi alat.** Dokumentasi menyatakan tidak ada jaminan kompatibilitas biner untuk Qt Quick Test, jadi tes Anda dibangun untuk versi Qt yang Anda pakai.
+11. **Isolasi sisi sistem:** `-platform offscreen`, mode uji `QStandardPaths`, tanpa jaringan, tanpa rahasia dalam data tes.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Tes yang bergantung pada waktu (`wait(500)`) | Kadang lulus kadang gagal | `tryCompare`, `tryVerify`, `SignalSpy.wait` |
+| Tes yang berbagi keadaan | Tes lulus sendiri tetapi gagal bersama | Objek baru per tes (`createTemporaryObject`), reset di `init()` |
+| Tidak membuat objek sementara | Objek tersisa bila tes gagal, memblokir event tes berikutnya | `createTemporaryObject` / `createTemporaryQmlObject` |
+| Lupa `when: windowShown` pada tes input | Event tidak diantar, tes gagal tanpa alasan jelas | Tambahkan `when: windowShown` |
+| `SignalSpy` salah nama sinyal | `count == 0` lolos semu | `verify(spy.valid)` pada semua tes spy |
+| Menguji jeroan (`findChild`, id internal) | Tes patah saat refaktor | Uji API publik: properti, sinyal, fungsi |
+| Bergantung pada ukuran implisit/font | Lulus di laptop, gagal di CI | Ukuran eksplisit di properti awal |
+| Fungsi pembantu diawali `test_` | Pembantu ikut dijalankan sebagai tes | Ganti nama (mis. `buatTombol()`) |
+| Mengandalkan urutan abjad | Tes pecah saat nama diubah | Setiap tes mandiri |
+| Membandingkan desimal dengan `compare` | Gagal karena presisi | `fuzzyCompare(a, b, delta)` |
+| `QUICK_TEST_SOURCE_DIR` tidak diset | "Tidak ada tes" atau tes dari folder yang salah | Definisikan ke folder tes (12.3.6) |
+| `-input` relatif pada shadow build | File tes tidak ditemukan | Pakai path absolut |
+| Jendela tes muncul dan mencuri fokus | Mengganggu desktop, tes input tak stabil | `-platform offscreen` |
+| Tes menyentuh konfigurasi asli | Pengaturan Anda berubah | `QStandardPaths::setTestModeEnabled(true)` |
+| Tes yang tak pernah merah | Rasa aman palsu | *Mutation check* dan asersi yang tidak lemah |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): tulis uji untuk `AppButton` (Modul 5.1) yang memeriksa bahwa signal `clicked` dipancarkan saat tap disimulasikan.**
+
+1. Buat folder `test-lab` dan tiga berkas di `appkit/` (bagian C). Sesuaikan `AppButton` dengan versi Modul 5.1 Anda bila berbeda.
+2. Buat `tests/tst_appbutton.qml` **tanpa melihat** bagian 12.3.5 dulu. Kerangka:
+   ```qml
+   import QtQuick
+   import QtTest
+   import "../appkit"
+
+   TestCase {
+       id: testCase
+       name: "AppButton"
+       width: 200; height: 100; visible: true
+       when: windowShown
+
+       Component { id: buttonComp; AppButton { } }
+       SignalSpy { id: spy; signalName: "clicked" }
+
+       // 1) klik memancarkan clicked tepat sekali
+       // 2) tombol nonaktif tidak memancarkan clicked
+       // 3) klik di luar area tidak memancarkan clicked
+   }
+   ```
+3. Jalankan: `qtt -input tests/tst_appbutton.qml`. Semua harus hijau.
+4. **Mutation check:** di `AppButton.qml`, kosongkan `onClicked: root.clicked()`. Skenario 1 harus **merah**. Kembalikan.
+5. Bandingkan dengan jawaban kunci di bagian 12.3.5. Perhatikan `verify(spy.valid)`.
+6. Jalankan lewat `ctest`: bangun proyek dan jalankan `ctest --test-dir build --output-on-failure`.
+7. **Bonus 1:** jalankan `tst_kotak.qml`, lakukan mutation check dengan `toggle() { height = 150 }`, lalu baca keluaran gagalnya.
+8. **Bonus 2:** tambahkan `function init() { failOnWarning(/.?/) }` ke `tst_appbutton.qml`. Sengaja munculkan peringatan dengan `console.warn("x")` di sebuah tes dan pastikan tes menjadi merah.
+9. **Bonus 3:** pakai `-functions` untuk mendaftar fungsi tes, lalu jalankan satu fungsi saja.
+
+**Cek pemahaman: kapan memakai `tryCompare` alih-alih `compare`?**
+
+Gunakan `tryCompare` bila nilai yang diperiksa **berubah akibat peristiwa asinkron**: timer, animasi, pemuatan gambar, jaringan, atau sinyal yang diantre. Nilainya belum final saat baris tes dijalankan.
+- `compare` memeriksa **sekali dan seketika**, jadi akan gagal pada saat yang salah.
+- `tryCompare` memeriksa **berulang sambil memproses event** sampai nilainya cocok atau waktu habis (bawaan 5000 ms).
+- Untuk perubahan **sinkron**, `compare` tetap yang tepat dan lebih sederhana.
+- Bila objek yang diperiksa bisa `null` sementara (misalnya `listView.currentItem`), gunakan `tryVerify` dulu untuk menunggu objek ada, baru `compare`.
+
+---
+
+Modul 12.3 selesai. Berikutnya **Modul 12.4 — Strategi Pengujian dan Kualitas** (piramida uji, mock dan data uji, uji headless dengan `offscreen`, menangani tes yang tidak stabil, cakupan kode, dan review kode serta definisi selesai).
+
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
 > - **[⬅️ Sebelumnya][sebelumnya]**
