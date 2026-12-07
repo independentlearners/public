@@ -1909,7 +1909,783 @@ Portal adalah **perantara** antara aplikasi tersandbox dan sumber daya di luarny
 
 ---
 
-Modul 13.2 selesai. Berikutnya **Modul 13.3 — Packaging dan Deployment** (aturan `install` CMake, `PKGBUILD` dan `makepkg`, skrip deploy Qt, AppImage, Flatpak, build rilis dan pengujian paket).
+Dua koreksi kecil untuk Modul 13.2, sebelum lanjut:
+- **Nomor sumber kutipan keliru di dua tempat** (isi klaimnya benar). Pernyataan bahwa systemd melarang memulai `graphical-session.target` langsung dan bahwa `systemd-xdg-autostart-generator` mengisi `xdg-desktop-autostart.target` bersumber dari README sway-systemd (https://github.com/yegorius/sway-systemd). Kebijakan bawaan `xdg-dbus-proxy` (hanya berbicara dengan bus dan ID uniknya sendiri) bersumber dari manualnya (https://manpages.ubuntu.com/manpages/lunar/man1/xdg-dbus-proxy.1.html).
+- **`DBusActivatable`:** saya menulis spesifikasi "mengharuskan" tetap menyertakan `Exec`. Redaksi yang benar: aplikasi *sebaiknya* tetap menyertakannya demi kompatibilitas.
+
+Modul 13.2 selesai, selanjutnya **Modul 13.3 — Packaging dan Deployment**.
+
+---
+
+# Audit singkat sebelum materi
+
+Pencocokkan teks kurikulum Modul 13.3 dengan dokumentasi Qt 6.12 (skrip deploy, `qt_standard_project_setup`), panduan paket Arch, dokumentasi AppImage dan linuxdeploy, Flatpak/KDE, dan AppStream:
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan dan prasyarat | Logis. Modul ini memasang berkas yang Anda definisikan di 13.2, dengan kebiasaan keamanan 13.1 dan tes Fase 12. | Tidak ada perubahan |
+| 2 | Contoh `install()` | Valid. Memakai `bin` dan `share/applications` literal. Lebih baik memakai variabel `GNUInstallDirs`. Belum ada ikon, metainfo AppStream, dan penanganan `DESTDIR`. | Diperkuat di 13.3.1 |
+| 3 | `PKGBUILD` memakai `-DCMAKE_BUILD_TYPE=Release` | Bisa jalan, tetapi tidak sesuai pedoman Arch. Pedoman CMake Arch menyatakan tipe build bawaan CMake adalah `None` yang tidak menambah flag apa pun, dan memakai `-DCMAKE_BUILD_TYPE=None` umumnya lebih baik daripada mengosongkannya. Tipe `Release` menambahkan `-O3`, yang menimpa flag bawaan Arch `-O2` dari konfigurasi makepkg. | Dikoreksi di 13.3.2 (dengan pengecualian dan catatan `NDEBUG`) |
+| 4 | `PKGBUILD` minimal | Kurang: `url`, `check()`, instalasi berkas lisensi, `optdepends` (`qt6-wayland`), `.SRCINFO`, pengisian checksum nyata. `namcap` biasanya menandai lisensi kustom yang tak dipasang dan dependensi yang tak tercantum. | **TAMBAHAN** |
+| 5 | `qt_generate_deploy_qml_app_script [≥6.3]` | Benar, diperkenalkan di Qt 6.3. Perlu nuansa: skrip ini untuk instalasi mandiri. Dengan Qt dari paket distro (di `/usr/lib`), pustaka sistem tidak disalin secara bawaan, dan paket cukup mendeklarasikan `depends`. | Diperjelas di 13.3.3 |
+| 6 | AppImage | Hanya disebut. Perlu: alat (linuxdeploy + plugin Qt), `QML_SOURCES_PATHS`, plugin platform Wayland, FUSE, kompatibilitas glibc ("bangun di sistem lama"), tidak ada sandbox. | **TAMBAHAN** |
+| 7 | Flatpak "dengan runtime KDE" | Benar. Perlu: manifest, versi runtime, `finish-args` (hak minimum), build dan bundle, debug. | **TAMBAHAN** |
+| 8 | Metadata AppStream | Tidak ada di kurikulum, padahal dipakai pusat perangkat lunak dan Flathub. | **TAMBAHAN** di 13.3.1 |
+| 9 | "Pembuatan build rilis dan pengujian paket" | Ada di daftar isi, tanpa daftar pemeriksaan. | Dibangun di 13.3.6: `namcap`, chroot bersih, smoke test, keutuhan |
+
+---
+
+# Modul 13.3 — Packaging dan Deployment
+
+```
+ 13.1 Keamanan [selesai] ─▶ 13.2 Integrasi [selesai] ─▶ ► 13.3 Packaging ◄ ─▶ 13.4 Rekayasa PL
+                                                      (aplikasi menjadi sesuatu yang bisa DIPASANG orang lain)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab
+- **13.3.1** Aturan `install` CMake `[+ GNUInstallDirs, DESTDIR, RPATH, metainfo AppStream, komponen]`
+- **13.3.2** `PKGBUILD` dan `makepkg` `[+ build type None, check(), lisensi, namcap, chroot bersih, .SRCINFO, tanda tangan]`
+- **13.3.3** Skrip deploy Qt `[+ kapan dipakai, perilaku di Linux, kelas "paket mandiri"]`
+- **13.3.4** AppImage `[+ linuxdeploy, plugin Qt, FUSE, glibc, tanpa sandbox]`
+- **13.3.5** Flatpak `[+ manifest KDE, hak minimum, build dan bundle, debug]`
+- **13.3.6** Pembuatan build rilis dan pengujian paket `[+ daftar periksa, smoke test, keutuhan dan tanda tangan]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan cara mengubah hasil build menjadi sesuatu yang **orang lain dapat memasang, memperbarui, dan mencopot dengan bersih**: paket distro (`PKGBUILD`), AppImage, Flatpak, dan skrip deploy Qt. Intinya adalah satu pertanyaan: *apa yang dikirim, ke mana, dan dengan jaminan apa?*
+
+Ini penutup perjalanan kualitas Fase 12 sampai 13: tes (Fase 12), keamanan (13.1), integrasi desktop (13.2), lalu pengiriman. Tanpa pengemasan yang benar, semua yang sebelumnya hanya berjalan di mesin Anda.
+
+## B. Konsep kunci dan filosofi
+
+**1. Satu sumber kebenaran: aturan `install()`.** Format paket hanya berbeda dalam cara *membungkus*. Apa yang dipasang dan ke mana ditentukan satu kali di CMake, lalu semua pembungkus memakainya lewat `cmake --install` ke direktori sementara (`DESTDIR`).
+
+```
+                        ┌─▶ PKGBUILD  ──▶ paket pacman (.pkg.tar.zst)
+ aturan install() ─▶ staging (DESTDIR) ─┼─▶ AppDir    ──▶ AppImage
+   (CMake)                              ├─▶ manifest  ──▶ Flatpak
+                                        └─▶ skrip deploy ─▶ tarball mandiri
+```
+
+**2. Pilih format menurut siapa yang memelihara dependensi.**
+
+| Format | Siapa mengelola dependensi | Pembaruan | Sandbox | Cocok untuk |
+|---|---|---|---|---|
+| Paket distro (`PKGBUILD`) | Manajer paket distro (`depends`) | Lewat repositori | Tidak | Pengguna distro itu |
+| AppImage | Anda (pustaka di dalam berkas) | Manual atau alat tambahan | **Tidak** | Berkas tunggal, tanpa instalasi |
+| Flatpak | Runtime bersama (KDE) | Lewat repositori Flatpak | **Ya**, plus portal | Lintas distro, isolasi |
+| Tarball + skrip deploy | Anda | Manual | Tidak | Distribusi internal, Qt dari installer |
+
+**3. Paket adalah kontrak.** Pengguna mempercayakan sistem mereka kepada paket Anda. Kontraknya: ia memasang hanya ke tempat yang semestinya, mendeklarasikan dependensinya dengan benar, bisa dicopot bersih, dan keutuhannya dapat diperiksa.
+
+**4. Build rilis berbeda dari build pengembangan.** Optimasi, tanpa infrastruktur debug (12.1.7), pengerasan biner (13.1.8), simbol debug dipisah, dan dites sebagai paket, bukan hanya sebagai kode.
+
+**5. Reprodusibilitas dan keutuhan** (kaitan 13.1.7). Checksum nyata, sumber yang dapat diverifikasi, dan catatan lingkungan build memungkinkan pihak lain memeriksa bahwa paket benar berasal dari sumber itu.
+
+**Untuk pembaca non-IT:** mengemas aplikasi seperti mengirim masakan: wadah yang sesuai (format), label bahan dan petunjuk (dependensi dan metadata), segel (keutuhan), dan uji coba di dapur orang lain, bukan hanya di dapur sendiri.
+
+## C. Persiapan lab
+
+Kita melanjutkan `hello-qt` dari 13.2. Tambahan:
+
+```
+hello-qt/
+├── CMakeLists.txt                       (diperluas di 13.3.1)
+├── LICENSE                              (teks lisensi MIT dengan nama Anda)
+├── data/
+│   ├── org.example.HelloQt.desktop.in
+│   ├── org.example.HelloQt.svg
+│   └── org.example.HelloQt.metainfo.xml (baru)
+└── packaging/
+    ├── arch/PKGBUILD                    (13.3.2)
+    └── flatpak/org.example.HelloQt.yml  (13.3.5)
+```
+
+Alat yang dibutuhkan:
+
+```bash
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative \
+     namcap pacman-contrib desktop-file-utils appstream devtools
+```
+
+Bedah singkat: `base-devel` memuat `makepkg` dan kompilator. `namcap` memeriksa paket dan `PKGBUILD`. `pacman-contrib` menyediakan `updpkgsums`. `desktop-file-utils` dan `appstream` memvalidasi metadata. `devtools` menyediakan build di chroot bersih.
+
+---
+
+## 13.3.1 Aturan `install` CMake
+
+> *Tulis sekali, bungkus berkali-kali.*
+
+**Konsep.** `install()` mendeskripsikan apa yang dikirim proyek dan di mana. Pakai variabel dari `GNUInstallDirs` (bukan `bin` atau `share/...` literal) agar tata letaknya mengikuti konvensi sistem. `qt_standard_project_setup()` otomatis menyertakan modul `GNUInstallDirs` dan menambahkan `$ORIGIN` dan `$ORIGIN/<reldir>` ke `CMAKE_INSTALL_RPATH` pada platform yang mendukung RPATH (selain Apple dan Windows).
+
+| Variabel | Bawaan di Linux | Isi |
+|---|---|---|
+| `CMAKE_INSTALL_BINDIR` | `bin` | Executable |
+| `CMAKE_INSTALL_LIBDIR` | `lib` (atau `lib64` pada sebagian distro) | Pustaka dan plugin |
+| `CMAKE_INSTALL_DATADIR` | `share` | Data bebas arsitektur |
+| `CMAKE_INSTALL_MANDIR` | `share/man` | Halaman manual |
+| `CMAKE_INSTALL_DOCDIR` | `share/doc/<proyek>` | Dokumentasi |
+
+Lokasi berkas integrasi desktop (dari 13.2) di bawah `share`: `applications/` (`.desktop`), `icons/hicolor/scalable/apps/` (ikon), `metainfo/` (AppStream). Lokasi lisensi (`share/licenses/<paket>`) khas Arch dan lebih baik dipasang oleh `PKGBUILD`.
+
+**Aturan lengkap untuk `hello-qt`** (bagian akhir `CMakeLists.txt`):
+
+```cmake
+include(GNUInstallDirs)
+
+configure_file(data/org.example.HelloQt.desktop.in
+               ${CMAKE_BINARY_DIR}/org.example.HelloQt.desktop @ONLY)
+
+install(TARGETS hello RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_BINARY_DIR}/org.example.HelloQt.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/org.example.HelloQt.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES data/org.example.HelloQt.metainfo.xml
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+```
+
+**Metadata AppStream** (`data/org.example.HelloQt.metainfo.xml`) untuk pusat perangkat lunak dan Flathub:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.example.HelloQt</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Hello Qt</name>
+  <summary>Example Qt Quick desktop integration app</summary>
+  <summary xml:lang="id">Aplikasi contoh integrasi desktop dengan Qt Quick</summary>
+  <description>
+    <p>An example application for learning to package Qt Quick apps on Linux.</p>
+  </description>
+  <launchable type="desktop-id">org.example.HelloQt.desktop</launchable>
+  <url type="homepage">https://example.org/hello-qt</url>
+  <provides>
+    <binary>hello</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-07"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
+```
+
+**Bedah:**
+- `<component type="desktop-application">`: tipe ini menandai dokumen sebagai deskripsi aplikasi, dan tag yang wajib ada adalah `<id/>`, `<name/>`, `<summary/>`, `<description/>`, dan `<metadata_license/>`.
+- `<id>` mengikuti pola *reverse-DNS* dan harus sama dengan nama `.desktop` (tanpa akhiran). Contohnya, bila berkas desktop bernama `org.example.FooBar.desktop` maka ID komponennya `org.example.FooBar`.
+- `<metadata_license>` adalah lisensi **berkas metadata itu sendiri**, bukan lisensi proyek (`<project_license>`). Untuk lisensi metadata yang paling sederhana, FSFAP disarankan. CC0-1.0 juga lazim.
+- `<launchable type="desktop-id">` mengaitkan metainfo dengan berkas desktop.
+- `<summary xml:lang="id">` adalah terjemahan. Teks tanpa `xml:lang` adalah teks bawaan (Inggris).
+- Metainfo aplikasi dipasang sebagai `/usr/share/metainfo/<id>.metainfo.xml`.
+
+**Memasang ke direktori sementara dan memeriksa isinya:**
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+DESTDIR="$PWD/stage" cmake --install build
+find stage -type f | sort
+desktop-file-validate stage/usr/share/applications/org.example.HelloQt.desktop
+appstreamcli validate --pedantic stage/usr/share/metainfo/org.example.HelloQt.metainfo.xml
+```
+
+**Bedah:**
+- `-DCMAKE_INSTALL_PREFIX=/usr` menetapkan prefiks paket sistem. `DESTDIR` menempatkan semuanya di bawah `stage/` tanpa menyentuh sistem Anda. Dengan begitu `cmake --install` menghasilkan pohon seperti isi paket.
+- `find stage -type f` harus menunjukkan keempat berkas di bawah `stage/usr/...`: `bin/hello`, `share/applications/...desktop`, `share/icons/hicolor/scalable/apps/...svg`, `share/metainfo/...xml`.
+- `appstreamcli validate --pedantic` memeriksa metainfo, termasuk catatan gaya. Peringatan seperti ketiadaan tangkapan layar wajar untuk contoh ini.
+
+**RPATH dan paket sistem.** `qt_standard_project_setup` membuat biner terpasang punya RPATH `$ORIGIN`-relatif supaya mudah dipindahkan (berguna untuk paket mandiri). Untuk paket distro yang hanya memakai pustaka di `/usr/lib` itu tak diperlukan. Periksa dengan `readelf -d stage/usr/bin/hello | grep -E 'RPATH|RUNPATH'`. Bila Anda tak ingin RPATH di paket sistem, tambahkan `-DCMAKE_SKIP_INSTALL_RPATH=ON` saat konfigurasi, dan lihat laporan `namcap` (13.3.2).
+
+**Pilihan lain untuk bentuk `install()` dan tujuannya:**
+
+| Perintah | Tujuan |
+|---|---|
+| `install(TARGETS ... RUNTIME/LIBRARY/ARCHIVE DESTINATION ...)` | Executable dan pustaka |
+| `install(FILES ...)` | Berkas tunggal (desktop, ikon, metainfo) |
+| `install(DIRECTORY ...)` | Pohon berkas (mis. data atau terjemahan) |
+| `install(SCRIPT ...)` | Skrip saat instalasi (skrip deploy Qt, 13.3.3) |
+| `COMPONENT runtime` + `cmake --install build --component runtime` | Memecah paket (mis. runtime vs dev) |
+
+---
+
+## 13.3.2 `PKGBUILD` dan `makepkg`
+
+> *Resep yang ditulis baik bisa dimasak siapa saja, di mana saja.*
+
+**Konsep.** `PKGBUILD` adalah skrip Bash yang mendeskripsikan sumber, dependensi, dan cara membangun serta mengemas. `makepkg` menjalankannya dan menghasilkan arsip `.pkg.tar.zst`. Menurut pedoman Arch, saat membangun `makepkg` otomatis memeriksa apakah dependensi paket dan `makedepends` terpasang, dan seterusnya melalui alur yang standar.
+
+```
+ PKGBUILD ─▶ makepkg ─▶ ambil & ekstrak sumber ($srcdir) ─▶ build() ─▶ check() ─▶ package() ($pkgdir)
+                                                                                   │
+        .pkg.tar.zst  ◄── arsip: berkas + .PKGINFO + .BUILDINFO + .MTREE ◄─────────┘
+```
+
+**Tiga aturan etiket Arch yang relevan:** paket tidak boleh dipasang ke `/usr/local/`, pasang ke `/usr` lewat `-DCMAKE_INSTALL_PREFIX=/usr`; `pkgrel` adalah nomor rilis khusus paket Arch, dimulai dari 1 dan naik bila paket dirilis ulang dengan perbaikan.
+
+**`PKGBUILD` yang diperkuat** (`packaging/arch/PKGBUILD`):
+
+```bash
+# Maintainer: Nama Anda <surel@example.org>
+pkgname=hello-qt
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Aplikasi contoh Qt Quick'
+arch=('x86_64')
+url='https://example.org/hello-qt'
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative')
+optdepends=('qt6-wayland: dukungan Wayland native')
+makedepends=('cmake' 'ninja')
+checkdepends=('desktop-file-utils' 'appstream')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')   # HANYA untuk arsip lokal; isi nilai nyata dengan: updpkgsums
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  desktop-file-validate build/org.example.HelloQt.desktop
+  appstreamcli validate --no-net "$pkgname-$pkgver/data/org.example.HelloQt.metainfo.xml"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+```
+
+**Bedah kata per kata:**
+- `pkgname`, `pkgver`, `pkgrel`: nama paket, versi upstream, dan nomor rilis paket. Nama arsip hasil: `hello-qt-0.1.0-1-x86_64.pkg.tar.zst`.
+- `arch=('x86_64')`: arsitektur target (biner khusus arsitektur).
+- `license=('MIT')`: pengenal lisensi (gunakan pengenal SPDX bila ada). Lisensi bebas non-umum butuh berkas lisensi dipasang (lihat `package()`).
+- `depends`: paket yang dibutuhkan **saat berjalan**. `qt6-declarative` menyediakan QtQuick. `makedepends` untuk build saja. `checkdepends` untuk `check()` saja.
+- `optdepends`: fitur opsional beserta alasannya. `qt6-wayland` menyediakan plugin platform Wayland. Tanpa itu Qt jatuh ke X11/XWayland.
+- `source=("$pkgname-$pkgver.tar.gz")`: tanpa URL, berarti berkas ini harus ada di folder yang sama.
+- `sha256sums=('SKIP')`: melewatkan verifikasi. Wajar hanya untuk arsip lokal buatan sendiri. Untuk rilis, isi checksum nyata (`updpkgsums`).
+- `build()`: `-S` sumber, `-B` folder build. `-DCMAKE_BUILD_TYPE=None` mengikuti pedoman Arch. Dengan `None`, flag dari `/etc/makepkg.conf` (`CFLAGS`, `CXXFLAGS`, `LDFLAGS`) dipakai apa adanya. Tipe `None` memakai nilai `CMAKE_C(XX)_FLAGS` yang diambil dari variabel lingkungan `C(XX)FLAGS`.
+- `check()`: berjalan dengan `makepkg` (kecuali `--nocheck`). Di sini memvalidasi metadata. Bila proyek punya tes, gunakan `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure` (Fase 12).
+- `package()`: `DESTDIR="$pkgdir" cmake --install build` memasang ke direktori paket. `install -Dm644` memasang `LICENSE` ke `usr/share/licenses/<paket>/` dengan izin 644.
+
+**Catatan penting:**
+- **Pengecualian `Release`:** `Release` boleh dipakai bila proyek men-hardcode `-O2` untuk tipe itu. Tetapi bila proyek menetapkan flag wajib untuk `Release` (mis. `CMAKE_CXX_FLAGS_RELEASE`), `None` bisa kehilangannya. Pedoman Arch menyebut kasus ini harus dianalisis satu per satu.
+- **`NDEBUG`:** Pedoman Arch mengingatkan peringatan makepkg `Package contains reference to $srcdir`, yang disebabkan oleh tidak adanya definisi `NDEBUG` pada tipe build `None`. Bila muncul, tambahkan `-DNDEBUG` lewat `CXXFLAGS`.
+- **Qt:** pada tipe bukan-Debug, target Qt biasanya mendefinisikan `QT_NO_DEBUG`. Buktikan dengan `grep -c QT_NO_DEBUG build/build.ninja`. Ini yang membuat pagar `#ifdef QT_NO_DEBUG` dari 13.1.3 aktif.
+- **`lib64`:** Bila proyek memasang pustaka ke `/usr/lib64`, paksa ke `/usr/lib` dengan `-DCMAKE_INSTALL_LIBDIR=lib`.
+
+**Menyiapkan arsip sumber lokal, membangun, dan memeriksa:**
+
+```bash
+# dari akar proyek (repositori git)
+mkdir -p packaging/arch
+git archive --format=tar.gz --prefix=hello-qt-0.1.0/ \
+    -o packaging/arch/hello-qt-0.1.0.tar.gz HEAD
+
+cd packaging/arch
+updpkgsums                          # isi sha256sums nyata
+makepkg -f -s                       # -f timpa hasil lama, -s pasang makedepends
+namcap PKGBUILD hello-qt-0.1.0-1-x86_64.pkg.tar.zst
+makepkg --printsrcinfo > .SRCINFO   # metadata mesin (dibutuhkan AUR)
+```
+
+Bila proyek belum berupa repositori git, buat arsip dengan `tar`: `tar --exclude=build --exclude=packaging --transform 's,^\./,hello-qt-0.1.0/,' -czf packaging/arch/hello-qt-0.1.0.tar.gz .` (dijalankan dari akar proyek). Pastikan folder dalam arsip bernama `hello-qt-0.1.0`.
+
+**Bedah:**
+- `git archive --prefix=hello-qt-0.1.0/` menaruh semua berkas di dalam folder bernama `$pkgname-$pkgver`, sesuai yang diharapkan `build()`.
+- `updpkgsums` menghitung ulang checksum dan menuliskannya ke `PKGBUILD`.
+- `makepkg -f -s`: `-s` memasang `makedepends` dengan `pacman` (memerlukan `sudo`).
+- `namcap` menganalisis `PKGBUILD` dan paket jadi. Contoh temuan dari praktik nyata: peringatan bahwa biner tak memakai *full RELRO* (periksa `LDFLAGS`), galat direktori lisensi kustom tak ada (`usr/share/licenses/<paket>`), dan galat dependensi yang terdeteksi lewat tautan pustaka tetapi tidak tercantum (mis. `gcc-libs`). Karena itulah `depends` Anda diverifikasi mesin, bukan perasaan.
+- `makepkg --printsrcinfo > .SRCINFO` menghasilkan metadata yang dibaca mesin (diperlukan bila diunggah ke AUR).
+
+**Pasang, jalankan, copot:**
+
+```bash
+sudo pacman -U hello-qt-0.1.0-1-x86_64.pkg.tar.zst
+pacman -Ql hello-qt
+gio launch /usr/share/applications/org.example.HelloQt.desktop
+sudo pacman -Rns hello-qt
+```
+
+`pacman -U` memasang paket lokal dan menyelesaikan dependensi dari repositori. `pacman -Ql` mendaftar berkas milik paket (periksa tak ada yang di luar `/usr`). `-Rns` mencopot paket, konfigurasi, dan dependensi yang tak dipakai lagi.
+
+**Bangun di lingkungan bersih (chroot) dengan `devtools`.** Membangun di chroot bersih mencegah dependensi yang hilang dalam paket, baik karena penautan yang tak diinginkan maupun karena paket belum masuk array `depends`. Cara praktis: jalankan `pkgctl build` di folder `PKGBUILD`.
+
+```bash
+cd packaging/arch
+pkgctl build                 # membangun di chroot bersih; otomatis memilih skrip yang tepat
+pkgctl build -c              # buat ulang chroot dari awal
+pkgctl build --nocheck       # lewati check() (hanya untuk diagnosis)
+```
+
+`pkgctl build` membangun paket di dalam chroot bersih; opsi `-c` membuat ulang chroot, `--nocheck` melewatkan `check()`, dan `-i` memasang hasilnya ke host untuk memverifikasi paket bekerja. Cara klasik yang setara: `extra-x86_64-build`, atau `makechrootpkg -c -r $CHROOT`.
+
+**Keutuhan dan tanda tangan [+ TAMBAHAN]:**
+
+| Praktik | Cara |
+|---|---|
+| Checksum nyata | `updpkgsums` (jangan `SKIP` untuk rilis publik) |
+| Sumber bertanda tangan | `source=("...tar.gz"{,.sig})`, `validpgpkeys=('SIDIK-JARI')`, `sha256sums=('...' 'SKIP')` (berkas `.sig` tak perlu checksum) |
+| Menandatangani paket | `makepkg --sign` menghasilkan berkas `.sig` di samping paket |
+| Catatan lingkungan build | Paket memuat `.BUILDINFO`. Lihat dengan `bsdtar -xOf hello-qt-*.pkg.tar.zst .BUILDINFO` |
+
+**Pilihan lain untuk `makepkg` dan tujuannya:**
+
+| Perintah | Tujuan |
+|---|---|
+| `makepkg -f -s` | Bangun ulang, pasang makedepends |
+| `makepkg -si` | Bangun lalu pasang |
+| `makepkg --nocheck` | Lewati `check()` (hanya diagnosis) |
+| `makepkg -C` | Bersihkan `$srcdir` sebelum membangun |
+| `makepkg --sign` | Tandatangani paket |
+| `pkgctl build` | Bangun di chroot bersih |
+
+---
+
+## 13.3.3 Skrip deploy Qt
+
+> *Bawa bekal sendiri hanya bila tempat tujuan tak punya dapur.*
+
+**Konsep.** Skrip deploy Qt mengumpulkan pustaka, plugin, dan modul QML yang dibutuhkan aplikasi ke dalam pohon instalasi, sehingga aplikasi bisa dibawa ke mesin tanpa Qt. Ini untuk **paket mandiri**: tarball, instalasi di `/opt`, atau Qt dari installer di folder sendiri. Untuk paket distro, `depends` sudah cukup dan skrip ini tidak diperlukan.
+
+**Perintahnya** (diperkenalkan di Qt 6.3):
+
+```cmake
+find_package(Qt6 REQUIRED COMPONENTS Qml)
+
+install(TARGETS hello RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+qt_generate_deploy_qml_app_script(
+    TARGET hello
+    OUTPUT_SCRIPT deploy_qml_script
+    NO_UNSUPPORTED_PLATFORM_ERROR
+    DEPLOY_USER_QML_MODULES_ON_UNSUPPORTED_PLATFORM
+)
+install(SCRIPT ${deploy_qml_script})
+```
+
+**Bedah kata per kata:**
+- `TARGET hello`: target yang dideploy. `OUTPUT_SCRIPT`: nama variabel penampung path skrip hasil. Skrip hanya ditulis saat *generate*, dan dijalankan saat `install`.
+- `install(SCRIPT ...)` harus datang **setelah** `install(TARGETS ...)`.
+- `NO_UNSUPPORTED_PLATFORM_ERROR`: tanpa ini, memanggil perintah di platform yang tidak didukung `qt_deploy_runtime_dependencies` berakhir galat fatal. Dengan opsi ini kedua langkah dilewati, dan `DEPLOY_USER_QML_MODULES_ON_UNSUPPORTED_PLATFORM` memastikan modul QML buatan proyek tetap dipasang.
+- Dokumentasi menyatakan perintah ini mengharapkan tata letak instalasi mengikuti `GNUInstallDirs`. Modul QML dipasang ke subfolder `qml` di bawah lokasi instalasi dasar.
+- Terjemahan Qt otomatis dideploy pada platform selain macOS (`NO_TRANSLATIONS` untuk menonaktifkan). Sejak Qt 6.10 ada `NO_PLUGINS`, `INCLUDE_PLUGINS`, `EXCLUDE_PLUGINS`, `INCLUDE_PLUGIN_TYPES`, dan `EXCLUDE_PLUGIN_TYPES` untuk memilih plugin Qt.
+
+**Perilaku di Linux (hati-hati, ini sering salah dipahami):**
+- Dokumentasi `qt_generate_deploy_qml_app_script` menyebut skrip ini memanggil `qt_deploy_qml_imports()`, dan **untuk bundle macOS serta target Windows** juga `qt_deploy_runtime_dependencies()`.
+- `qt_deploy_runtime_dependencies()` sendiri mendukung Linux, berbasis perintah CMake `file(GET_RUNTIME_DEPENDENCIES)`. Pustaka yang berada di direktori pustaka sistem tidak disalin secara bawaan. Dengan Qt dari paket distro di `/usr/lib`, hampir tak ada yang disalin. Perintah ini bermakna bila Qt Anda berada di folder sendiri (mis. dari installer Qt di `~/Qt/...`).
+- Untuk penyesuaian di Linux, buat skrip sendiri dengan `qt_generate_deploy_script` dan panggil `qt_deploy_runtime_dependencies` di dalamnya (dokumentasi `qt_deploy_runtime_dependencies` memberi contohnya). `GENERATE_QT_CONF` menulis `qt.conf` di samping executable (hati-hati: `qt.conf` mengubah jalur plugin, jadi ia harus tepercaya, 13.1.3).
+
+**Mencoba hasilnya tanpa menyentuh sistem:**
+
+```bash
+cmake -S . -B build-deploy -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-deploy
+cmake --install build-deploy --prefix "$PWD/stage-deploy"
+find stage-deploy -maxdepth 3 | sort | head -30
+readelf -d stage-deploy/bin/hello | grep -E 'RPATH|RUNPATH|NEEDED' | head
+env -i HOME=/tmp PATH=/usr/bin QT_QPA_PLATFORM=offscreen timeout 5 stage-deploy/bin/hello; echo "exit=$?"
+```
+
+**Bedah:** `--prefix` menimpa lokasi instalasi saat `install`. `env -i` menjalankan dengan lingkungan kosong (hanya variabel yang Anda sebut), jadi bila aplikasi masih jalan, ia tak bergantung pada variabel pengembangan Anda. Kode keluar `124` dari `timeout` berarti aplikasi tetap berjalan sampai batas 5 detik (artinya berhasil mulai). Angka lain menunjukkan crash atau keluar dini.
+
+**Pilihan lain:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| Paket distro (`depends`) | Distro tertentu | Pembaruan Qt lewat distro |
+| Skrip deploy Qt + tarball | Distribusi internal, Qt dari installer | Anda yang memantau kerentanan pustaka (13.1.7) |
+| AppImage | Berkas tunggal lintas distro | 13.3.4 |
+| Flatpak | Lintas distro dengan sandbox | 13.3.5 |
+
+---
+
+## 13.3.4 AppImage
+
+> *Satu berkas, banyak rumah, tetapi tanpa pagar.*
+
+**Konsep.** AppImage membungkus aplikasi beserta pustaka yang dibutuhkan menjadi satu berkas yang dapat dijalankan, tanpa instalasi. Ia berjalan dengan pustaka yang ia bawa, bukan pustaka sistem. Strukturnya: direktori `AppDir` (pohon seperti `/usr` yang Anda bangun dengan `DESTDIR`) lalu diubah menjadi berkas AppImage.
+
+**Alat.** `linuxdeploy-plugin-qt` adalah plugin untuk linuxdeploy yang membundel semua plugin Qt dan sumber daya seperti berkas QML atau terjemahan. Alat lama `linuxdeployqt` sudah dinyatakan usang oleh penulisnya, dan penggantinya adalah `linuxdeploy` (tanpa akhiran `qt`) dengan plugin. Unduh dari halaman rilis resmi (https://github.com/linuxdeploy/linuxdeploy/releases dan https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases). Alat build mengeksekusi kode, jadi periksa checksum atau tanda tangannya dan jalankan di lingkungan terisolasi (13.1.7).
+
+**Langkah:**
+
+```bash
+cmake -S . -B build-appimage -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build-appimage
+rm -rf AppDir && DESTDIR="$PWD/AppDir" cmake --install build-appimage
+
+ls /usr/lib/qt6/plugins/platforms/           # lihat nama plugin Wayland di sistem Anda
+
+export QMAKE=/usr/bin/qmake6
+export QML_SOURCES_PATHS="$PWD"
+export EXTRA_PLATFORM_PLUGINS="libqwayland.so"    # sesuaikan dengan keluaran `ls` di atas
+export OUTPUT="HelloQt-0.1.0-x86_64.AppImage"
+
+./linuxdeploy-x86_64.AppImage --appdir AppDir \
+    --desktop-file AppDir/usr/share/applications/org.example.HelloQt.desktop \
+    --icon-file    AppDir/usr/share/icons/hicolor/scalable/apps/org.example.HelloQt.svg \
+    --plugin qt --output appimage
+```
+
+**Bedah kata per kata:**
+- `DESTDIR="$PWD/AppDir" cmake --install ...` menaruh hasil instalasi ke `AppDir/usr/...`.
+- `QMAKE=/usr/bin/qmake6`: plugin Qt memakai `qmake` untuk menemukan lokasi plugin dan sumber daya Qt. Di Arch namanya `qmake6`.
+- `QML_SOURCES_PATHS`: folder berisi berkas QML aplikasi. Ini berguna atau diperlukan bila berkas QML "dibakar" ke dalam biner, dan plugin akan mencari semua modul QML yang diimpor lalu menyertakannya.
+- `EXTRA_PLATFORM_PLUGINS`: plugin platform yang ingin disertakan selain `libqxcb.so`, dan harus tersedia di folder `platforms` plugin Qt. Tanpa ini AppImage Anda hanya membawa X11 dan di sesi Wayland murni berjalan lewat XWayland. Nama berkas plugin Wayland berbeda antar versi Qt, karena itu periksa dengan `ls` dulu.
+- `--appdir`, `--desktop-file`, `--icon-file`: input wajib (berkas desktop dan ikon dari 13.2). `--plugin qt` memanggil plugin Qt. `--output appimage` membuat berkas AppImage. Plugin Qt mencari pustaka Qt di `usr/lib/` dalam AppDir: ia mengembalikan galat bila belum ada pustaka Qt yang terdeploy, karena tak tahu plugin mana yang perlu disertakan. Karena itu linuxdeploy menyalin pustaka lebih dulu lalu memanggil plugin.
+
+**Menjalankan dan membuka isinya:**
+
+```bash
+chmod +x HelloQt-0.1.0-x86_64.AppImage
+./HelloQt-0.1.0-x86_64.AppImage
+./HelloQt-0.1.0-x86_64.AppImage --appimage-extract-and-run     # bila FUSE tak tersedia
+./HelloQt-0.1.0-x86_64.AppImage --appimage-extract             # ekstrak ke squashfs-root/
+```
+
+Tanpa FUSE, AppImage gagal memuat `libfuse.so.2`. Solusinya mengekstrak isinya atau memakai opsi `--appimage-extract-and-run`. Di lingkungan CI tanpa FUSE, variabel `APPIMAGE_EXTRACT_AND_RUN=1` adalah jalan keluar yang terdokumentasi saat linuxdeploy sendiri (yang juga AppImage) dijalankan.
+
+**Dua jebakan besar:**
+1. **Kompatibilitas glibc.** Dokumentasi AppImage menyebut prinsip *build on old systems, run on newer systems*. AppImage yang dibangun di Arch (glibc sangat baru) dapat gagal di distro lama dengan galat versi `GLIBC_...` tidak ditemukan. Periksa glibc tertinggi yang dibutuhkan biner Anda:
+   ```bash
+   objdump -T build-appimage/hello | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1
+   ```
+   Untuk dukungan luas, bangun di kontainer berbasis distro lebih tua (Debian atau Ubuntu LTS), dengan Qt dari distro itu atau installer.
+2. **Tidak ada sandbox dan pustaka basi.** AppImage berjalan dengan hak penuh pengguna, dan pustaka yang Anda bundel tidak diperbarui oleh sistem: kerentanan di dalamnya menjadi tanggung jawab Anda (13.1.7). Pengguna yang berhati-hati dapat menjalankannya di bubblewrap (13.1.6). Verifikasi sumber (checksum atau tanda tangan) sebelum menjalankan AppImage orang lain.
+
+**Lisensi.** Menyertakan Qt dalam paket Anda membawa kewajiban lisensi (LGPL/GPL): sertakan teks lisensi dan pemberitahuan, dan jaga agar pengguna dapat mengganti pustaka Qt. Rujukan: https://www.qt.io/licensing/open-source-lgpl-obligations.
+
+**Pilihan lain:**
+
+| Opsi | Tujuan |
+|---|---|
+| `linuxdeploy` + plugin Qt | Jalur utama saat ini |
+| Skrip deploy Qt + `appimagetool` | Kontrol penuh atas isi AppDir |
+| Flatpak | Sandbox dan pembaruan terkelola |
+| Tarball | Paling sederhana, tanpa integrasi |
+
+---
+
+## 13.3.5 Flatpak
+
+> *Bawa aplikasi, bukan seluruh dapur, dan kuncilah pintunya.*
+
+**Konsep.** Flatpak menjalankan aplikasi di dalam sandbox dengan runtime bersama. Untuk aplikasi berbasis Qt tersedia runtime `org.kde.Platform` (dan SDK-nya `org.kde.Sdk`) yang menyediakan sebagian besar modul Qt dan KDE Frameworks. Izin diberikan lewat `finish-args` (hak minimum, 13.1.6) dan akses ke berkas lewat portal (13.2.4).
+
+**Manifest** (`packaging/flatpak/org.example.HelloQt.yml`):
+
+```yaml
+id: org.example.HelloQt
+runtime: org.kde.Platform
+runtime-version: '6.10'          # ganti dengan versi KDE runtime terbaru yang tersedia
+sdk: org.kde.Sdk
+command: hello
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+modules:
+  - name: hello-qt
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    sources:
+      - type: dir
+        path: ../..
+```
+
+**Bedah kata per kata:**
+- `id`: ID aplikasi (reverse-DNS), harus sama dengan nama `.desktop` dan ID AppStream (13.2.2, 13.3.1).
+- `runtime`, `runtime-version`, `sdk`: runtime tempat aplikasi berjalan dan SDK untuk membangun. Karena runtime diberi versi, Anda perlu memilih yang terbaru yang tersedia, dan Flatpak akan menanyakan versi saat memasang. Contoh manifest nyata memakai `6.8`, `6.10`, hingga `6.11`. Cek yang tersedia: `flatpak remote-ls --runtime flathub | grep org.kde.Platform`.
+- `command`: executable yang dijalankan (nama berkas di `bin`).
+- `finish-args` adalah **izin sandbox**. `--share=ipc` memberi akses memori bersama, `--socket=wayland` mengizinkan aplikasi dikendalikan kompositor Wayland, dan `--socket=fallback-x11` mengizinkan akses ke server X hanya saat sesi berupa X11, sehingga di sesi Wayland aplikasi tidak memegang izin X11 yang tak perlu. `--device=dri` memberi akses GPU. Aplikasi ini tak butuh jaringan, jadi tak ada `--share=network`.
+- `buildsystem: cmake-ninja`: Flatpak membangun dengan CMake dan Ninja di dalam SDK. `config-opts` meneruskan opsi. `sources`: `type: dir` memakai folder lokal (`../..` dari folder manifest ke akar proyek). Untuk rilis gunakan `type: archive` dengan `sha256`, atau `type: git` dengan `commit`.
+
+**Bangun, jalankan, dan periksa izin:**
+
+```bash
+flatpak install --user flathub org.kde.Platform//6.10 org.kde.Sdk//6.10
+cd packaging/flatpak
+flatpak-builder --user --install --force-clean build-dir org.example.HelloQt.yml
+flatpak run org.example.HelloQt
+flatpak info --show-permissions org.example.HelloQt
+```
+
+**Bedah:** `flatpak-builder ... --install` membangun dan langsung memasang untuk pengguna ini. `--force-clean` mengosongkan folder build. `flatpak info --show-permissions` menampilkan izin aktual, periksa bahwa isinya sama dengan yang Anda maksudkan. Untuk berkas tunggal yang dapat dibagikan:
+
+```bash
+flatpak-builder --repo=repo --force-clean build-dir org.example.HelloQt.yml
+flatpak build-bundle repo hello-qt.flatpak org.example.HelloQt
+```
+
+**Debug di dalam sandbox:** `flatpak run --command=sh org.example.HelloQt` membuka shell dalam sandbox yang sama. `flatpak-coredumpctl org.example.HelloQt` menganalisis crash aplikasi Flatpak (padanan `coredumpctl`, 12.1.6). Praktik pengembang KDE untuk mencoba perubahan: `flatpak-builder --run app manifest.json <program>`.
+
+**Izin dengan prinsip hak minimum** (kaitan 13.1.6):
+
+| Izin | Kapan | Catatan |
+|---|---|---|
+| `--socket=wayland` + `--socket=fallback-x11` | Hampir semua aplikasi GUI | Hindari `--socket=x11` |
+| `--device=dri` | Akselerasi GPU | Tanpa ini render perangkat lunak |
+| `--share=network` | Butuh jaringan | Jangan tambahkan "jaga-jaga" |
+| `--talk-name=org.kde.StatusNotifierWatcher` | Ikon tray (13.2.3) | Izin akses ke layanan D-Bus tertentu |
+| `--filesystem=...` | Hanya bila portal tak cukup | Hindari `--filesystem=host` dan `--device=all`, gunakan portal (13.2.4) |
+
+Di manifest nyata, `--device=all` pun dipertanyakan: pengelolanya menulis bahwa ia baru akan ditambah kembali bila terbukti perlu terhadap runtime tersebut. Itu sikap yang benar: tambahkan izin berdasarkan bukti, bukan warisan.
+
+**Aplikasi yang memakai Qt WebEngine.** WebEngine tidak termasuk runtime KDE. Contoh manifest nyata memakai *base app* `io.qt.qtwebengine.BaseApp` dengan `base` dan `base-version` yang sesuai versi Qt. Itu cara resmi bagi aplikasi yang membutuhkannya, dan paket aplikasi menjadi lebih besar.
+
+**Flathub.** Untuk menerbitkan di Flathub, metainfo AppStream harus valid (13.3.1), ID harus sesuai kepemilikan domain Anda, dan ada persyaratan lisensi dan konten. Baca persyaratan terbaru di https://docs.flathub.org/.
+
+**Pilihan lain:**
+
+| Opsi | Kelebihan | Catatan |
+|---|---|---|
+| Flatpak (KDE runtime) | Sandbox, portal, pembaruan | Butuh runtime. Ukuran lebih besar |
+| `.flatpak` bundle | Dibagikan sebagai berkas | Tanpa pembaruan otomatis |
+| Repositori Flatpak sendiri (`--repo`) | Pembaruan terkendali | Kelola sendiri infrastrukturnya |
+
+---
+
+## 13.3.6 Pembuatan build rilis dan pengujian paket
+
+> *Yang belum dicoba di rumah orang lain belum selesai.*
+
+**Konsep.** Paket yang "jalan di laptop saya" menyembunyikan dua jenis cacat: (1) dependensi yang kebetulan ada di mesin Anda, dan (2) berkas atau konfigurasi yang bergantung pada keadaan Anda. Karena itu pengujian dilakukan terhadap **paket jadi di lingkungan bersih**.
+
+```
+ sumber ─▶ build rilis ─▶ tes (check) ─▶ paket ─▶ lint paket ─▶ pasang di lingkungan BERSIH ─▶ smoke test
+   │          │ None/Release,             │         namcap,        │   chroot / kontainer / VM        │
+   │          │ tanpa debug,              │         metadata       │                                  ▼
+   │          │ pengerasan (13.1.8)       │                        └─▶ copot bersih ─▶ checksum + tanda tangan ─▶ rilis
+```
+
+**Daftar periksa build rilis:**
+
+| Pemeriksaan | Perintah | Hasil yang diharapkan |
+|---|---|---|
+| Tipe build dan flag | `grep -E 'CMAKE_BUILD_TYPE\|CMAKE_CXX_FLAGS' build/CMakeCache.txt` | `None` untuk paket Arch |
+| `QT_NO_DEBUG` terdefinisi | `grep -c QT_NO_DEBUG build/build.ninja` | Lebih dari 0 |
+| Tanpa infrastruktur debug QML | Uji 12.1.7 (`timeout 3 ... \| grep -F 'QML debugging is enabled'`) | Tidak ada keluaran |
+| Pengerasan biner | `readelf` (13.1.8) dan laporan `namcap` | PIE, RELRO penuh, canary |
+| Metadata valid | `desktop-file-validate`, `appstreamcli validate --pedantic` | Tanpa galat |
+
+**Daftar periksa paket (Arch):**
+
+```bash
+pkg=hello-qt-0.1.0-1-x86_64.pkg.tar.zst
+
+namcap "$pkg"                                   # dependensi, lisensi, RELRO, dll.
+pacman -Qlp "$pkg"                              # isi paket
+pacman -Qip "$pkg"                              # metadata paket
+bsdtar -tf "$pkg" | grep -v '^usr/' | grep -v '^\.'     # berkas di luar /usr: harus kosong
+bsdtar -xOf "$pkg" .BUILDINFO | head -20        # lingkungan build tercatat
+```
+
+**Bedah:**
+- `namcap "$pkg"` menjalankan pemeriksaan pada arsip: dependensi hilang atau berlebih, lisensi, RELRO, dan lainnya.
+- `pacman -Qlp` dan `-Qip` membaca berkas dan metadata dari arsip tanpa memasang.
+- `bsdtar -tf` mendaftar isi arsip. `grep -v '^usr/'` menyaring berkas di `/usr`, dan `grep -v '^\.'` membuang berkas metadata pacman (`.PKGINFO`, `.MTREE`, dan sebagainya). Sisa keluaran harus kosong. Berkas di tempat lain (mis. `/usr/local`, `/etc`, `/opt`) harus punya alasan jelas.
+- `.BUILDINFO` mencatat versi alat dan paket yang dipakai saat membangun, bahan untuk memeriksa reprodusibilitas. Untuk mencoba membangun ulang dari catatan itu, lihat alat `makerepropkg` di `devtools` (periksa `pacman -Ql devtools | grep repro`).
+
+**Smoke test di lingkungan bersih** (kontainer baru, paket dipasang dengan dependensinya dari repositori):
+
+```bash
+podman run --rm -v "$PWD":/pkg:Z docker.io/library/archlinux:latest bash -c '
+  pacman -Syu --noconfirm --needed desktop-file-utils ttf-dejavu >/dev/null &&
+  pacman -U --noconfirm /pkg/hello-qt-0.1.0-1-x86_64.pkg.tar.zst >/dev/null &&
+  echo "--- pustaka hilang:" && (ldd /usr/bin/hello | grep "not found" || echo "tidak ada") &&
+  desktop-file-validate /usr/share/applications/org.example.HelloQt.desktop && echo "desktop OK" &&
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 5 hello; echo "exit=$?"
+'
+```
+
+**Bedah:**
+- Citra `archlinux:latest` bersih: hanya paket dasar. Bila `depends` Anda kurang, `hello` gagal mulai atau `ldd` menunjukkan pustaka hilang.
+- `pacman -U` menyelesaikan dependensi dari repositori, sehingga `depends` benar-benar diuji.
+- `ldd ... | grep "not found"`: tidak boleh ada keluaran. (Catatan keamanan: `ldd` dapat mengeksekusi biner. Untuk biner yang tak dipercaya pakai `readelf -d ... | grep NEEDED`.)
+- `timeout 5 hello` dengan `exit=124` berarti aplikasi berhasil mulai dan tetap berjalan sampai batas waktu. Kode lain berarti masalah (mis. 134 = crash).
+- Bila `pacman` di dalam kontainer menolak karena fitur sandbox unduhannya, lihat opsi sandbox pada `pacman.conf(5)` (seperti di 12.4.3).
+
+**Uji copot:** `sudo pacman -Rns hello-qt` lalu pastikan `pacman -Qk` bersih dan tak ada berkas yatim (`find /usr -name '*HelloQt*'`).
+
+**Keutuhan rilis:**
+
+```bash
+sha256sum hello-qt-0.1.0-1-x86_64.pkg.tar.zst > SHA256SUMS
+gpg --detach-sign --armor SHA256SUMS         # atau: makepkg --sign
+git tag -s v0.1.0 -m "Hello Qt 0.1.0"        # tag bertanda tangan
+```
+
+**Pilihan alur pengujian:**
+
+| Opsi | Kelebihan | Catatan |
+|---|---|---|
+| `pkgctl build` (chroot) | Menangkap dependensi hilang saat build | Tidak menguji berjalan di desktop |
+| Kontainer bersih + smoke test | Menguji pemasangan dan startup | Tanpa layar sungguhan (offscreen) |
+| VM atau mesin bersih | Paling realistis (peluncur, ikon, portal) | Paling lambat |
+| CI | Otomatis tiap rilis | 12.4: gerbang kualitas |
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| Paket | Arsip berisi berkas dan metadata untuk dipasang manajer paket |
+| `PKGBUILD` | Skrip resep pembuatan paket Arch |
+| `makepkg` | Alat yang menjalankan `PKGBUILD` |
+| `depends` / `makedepends` / `optdepends` / `checkdepends` | Dependensi runtime, build, opsional, dan untuk tes |
+| `pkgver` / `pkgrel` | Versi upstream / nomor rilis paket |
+| `$srcdir` / `$pkgdir` | Folder sumber / folder tempat berkas paket disusun |
+| `DESTDIR` | Awalan sementara untuk instalasi tiruan |
+| Chroot bersih | Lingkungan build minimal agar dependensi tersembunyi ketahuan |
+| `namcap` | Pemeriksa kualitas paket dan `PKGBUILD` |
+| `.SRCINFO` | Metadata `PKGBUILD` yang dibaca mesin (AUR) |
+| AppDir | Pohon direktori yang menjadi isi AppImage |
+| FUSE | Mekanisme sistem berkas pengguna yang dipakai AppImage untuk dipasang saat dijalankan |
+| Runtime Flatpak | Kumpulan pustaka bersama tempat aplikasi Flatpak berjalan |
+| `finish-args` | Izin sandbox dalam manifest Flatpak |
+| AppStream | Standar metadata aplikasi untuk pusat perangkat lunak |
+| RPATH / RUNPATH | Jalur pencarian pustaka yang tertanam di biner |
+| Reproducible build | Build yang menghasilkan keluaran identik dari sumber dan lingkungan yang sama |
+
+## E. Hubungan dengan modul lain
+
+```
+ 12.4 CI & gerbang  ─────┐
+ 13.1 Keamanan ──────────┤   (checksum, flag pengerasan, sandbox, SBOM, kerentanan)
+ 13.2 Integrasi desktop ─┼─▶  13.3 Packaging  ──▶ 13.4 Rekayasa PL: versi semantik, changelog, rilis,
+   (.desktop, ikon,      │      PKGBUILD / AppImage / Flatpak          kebijakan dependensi, CI
+    metainfo, unit)      │
+ 8.3 CMake install ──────┘
+```
+
+## F. Sumber referensi
+
+**CMake dan Qt**
+- `qt_generate_deploy_qml_app_script`: https://doc.qt.io/qt-6/qt-generate-deploy-qml-app-script.html
+- `qt_deploy_runtime_dependencies`: https://doc.qt.io/qt-6/qt-deploy-runtime-dependencies.html
+- `qt_standard_project_setup`: https://doc.qt.io/qt-6/qt-standard-project-setup.html
+- `qt_generate_deploy_script`: https://doc.qt.io/qt-6/qt-generate-deploy-script.html
+- `qt_deploy_qml_imports`: https://doc.qt.io/qt-6/qt-deploy-qml-imports.html
+- `GNUInstallDirs`: https://cmake.org/cmake/help/latest/module/GNUInstallDirs.html
+- `install()`: https://cmake.org/cmake/help/latest/command/install.html
+- Lisensi Qt (kewajiban LGPL): https://www.qt.io/licensing/open-source-lgpl-obligations
+
+**Arch**
+- Creating packages: https://wiki.archlinux.org/title/Creating_packages
+- PKGBUILD: https://wiki.archlinux.org/title/PKGBUILD
+- Arch package guidelines: https://wiki.archlinux.org/title/Arch_package_guidelines
+- CMake package guidelines: https://wiki.archlinux.org/title/CMake_package_guidelines
+- Building in a clean chroot: https://wiki.archlinux.org/title/DeveloperWiki:Building_in_a_clean_chroot
+- `pkgctl-build(1)`: https://man.archlinux.org/man/pkgctl-build.1
+- `makepkg(8)`: https://man.archlinux.org/man/makepkg.8 · `PKGBUILD(5)`: https://man.archlinux.org/man/PKGBUILD.5
+- `namcap`: https://wiki.archlinux.org/title/Namcap
+
+**AppImage**
+- AppImage docs: https://docs.appimage.org/
+- Konsep "build on old systems": https://docs.appimage.org/introduction/concepts.html
+- linuxdeploy: https://github.com/linuxdeploy/linuxdeploy
+- linuxdeploy-plugin-qt: https://github.com/linuxdeploy/linuxdeploy-plugin-qt
+
+**Flatpak dan AppStream**
+- Flatpak docs, Qt: https://docs.flatpak.org/en/latest/qt.html
+- Flatpak docs: https://docs.flatpak.org/
+- KDE, packaging dengan Flatpak: https://develop.kde.org/docs/packaging/flatpak/
+- Persyaratan Flathub: https://docs.flathub.org/docs/for-app-authors/requirements
+- AppStream, metainfo aplikasi desktop: https://freedesktop.org/software/appstream/docs/sect-Metadata-Application.html
+- AppStream Quickstart: https://www.freedesktop.org/software/appstream/docs/chap-Quickstart.html
+
+Dokumentasi Qt (skrip deploy dan `qt_standard_project_setup`) saya buka dan periksa langsung. Pedoman Arch, `pkgctl`, linuxdeploy, Flatpak/KDE, dan AppStream saya cocokkan lewat hasil pencarian; halaman Arch Wiki sempat menolak akses otomatis, jadi rujukannya lewat salinan hasil pencarian. Sisanya tautan resmi yang stabil. Beri tahu saya bila ada yang tak terbuka.
+
+## G. Tips dan praktik terbaik
+
+1. **Satu `install()` untuk semua format.** Pembungkus hanya memanggil `cmake --install` dengan `DESTDIR`.
+2. **`-DCMAKE_BUILD_TYPE=None` dan `-DCMAKE_INSTALL_PREFIX=/usr` untuk paket Arch**, kecuali ada alasan jelas memakai `Release`.
+3. **Checksum nyata dan sumber yang dapat diverifikasi** untuk rilis. `SKIP` hanya untuk arsip lokal.
+4. **Jalankan `namcap` pada `PKGBUILD` dan paket**, dan perbaiki setiap temuan.
+5. **Bangun di chroot bersih** (`pkgctl build`) sebelum mempublikasikan.
+6. **Uji paket di lingkungan bersih** dengan smoke test (`exit=124` di bawah offscreen).
+7. **Hak minimum di Flatpak**: izin berdasarkan bukti, bukan "jaga-jaga".
+8. **AppImage: bangun di sistem lama** dan sertakan plugin Wayland bila perlu.
+9. **Catat `.BUILDINFO` dan tanda tangani rilis** (`makepkg --sign`, `git tag -s`).
+10. **Pantau kerentanan dependensi yang Anda bundel** (13.1.7). Pustaka di dalam AppImage atau Flatpak tidak diperbarui sistem.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Checksum `SKIP` untuk rilis publik | Sumber dapat diganti tanpa terdeteksi | `updpkgsums`, atau `validpgpkeys` + `.sig` |
+| Lupa dependensi runtime di `depends` | Aplikasi gagal mulai di mesin lain | `namcap`, `ldd` di lingkungan bersih, chroot |
+| Tidak menguji di lingkungan bersih | "Jalan di laptop saya" | Chroot, kontainer, VM, smoke test |
+| `-DCMAKE_BUILD_TYPE=Release` pada paket Arch | Flag `-O3` menimpa flag distro | `None`, kecuali upstream mengunci `-O2` |
+| Peringatan `Package contains reference to $srcdir` | Jalur sumber tertanam di biner | `-DNDEBUG` lewat `CXXFLAGS` |
+| Lisensi tak dipasang | `namcap`: direktori lisensi kustom hilang | `install -Dm644 LICENSE ...` |
+| Memasang ke `/usr/local` | Pelanggaran aturan Arch | `-DCMAKE_INSTALL_PREFIX=/usr` |
+| Nama arsip sumber tak cocok dengan `$pkgname-$pkgver` | `build()` gagal masuk folder | `--prefix` pada `git archive` |
+| Skrip deploy diharapkan menyalin Qt sistem | Tak ada pustaka disalin | Pustaka di direktori sistem dilewati. Pakai `depends` atau Qt dari installer |
+| AppImage dibangun di Arch, gagal di distro lama | `GLIBC_...` tidak ditemukan | Bangun di kontainer distro lama, periksa dengan `objdump -T` |
+| AppImage tanpa plugin Wayland | Selalu lewat XWayland | `EXTRA_PLATFORM_PLUGINS` |
+| FUSE tak ada | `libfuse.so.2` gagal dimuat | `--appimage-extract-and-run` atau pasang FUSE |
+| `--filesystem=host` atau `--socket=x11` di Flatpak | Sandbox bolong | `fallback-x11`, portal, izin minimal |
+| Runtime Flatpak versinya tak ada | Build gagal | `flatpak remote-ls --runtime flathub` untuk versi yang tersedia |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): bangun paket dengan `makepkg` dari sumber lokal, pasang, dan jalankan dari peluncur.**
+
+1. Tambahkan `data/org.example.HelloQt.metainfo.xml` dan `LICENSE`, dan perbarui `CMakeLists.txt` (13.3.1). Uji instalasi sementara:
+   ```bash
+   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr
+   cmake --build build
+   DESTDIR="$PWD/stage" cmake --install build && find stage -type f | sort
+   ```
+2. Buat arsip sumber dan `PKGBUILD` (13.3.2):
+   ```bash
+   mkdir -p packaging/arch
+   git archive --format=tar.gz --prefix=hello-qt-0.1.0/ -o packaging/arch/hello-qt-0.1.0.tar.gz HEAD
+   ```
+   Simpan `PKGBUILD` di `packaging/arch/`.
+3. Bangun dan periksa:
+   ```bash
+   cd packaging/arch
+   updpkgsums && makepkg -f -s
+   namcap PKGBUILD hello-qt-0.1.0-1-x86_64.pkg.tar.zst
+   ```
+   Perbaiki setiap temuan `namcap` (mis. dependensi).
+4. Pasang dan jalankan dari peluncur:
+   ```bash
+   sudo pacman -U hello-qt-0.1.0-1-x86_64.pkg.tar.zst
+   gio launch /usr/share/applications/org.example.HelloQt.desktop
+   ```
+   Cari "Hello Qt" di peluncur Anda. Pastikan ikon dan nama tampil, dan teks "platform: ..." menunjukkan platform yang dipakai.
+5. Copot: `sudo pacman -Rns hello-qt`.
+6. **Bonus 1:** ulangi dengan `pkgctl build` (chroot bersih), dan bandingkan hasilnya.
+7. **Bonus 2:** jalankan smoke test kontainer bersih (13.3.6).
+8. **Bonus 3:** bangun AppImage (13.3.4), periksa glibc tertinggi dengan `objdump -T`, dan jalankan dengan `--appimage-extract-and-run`.
+9. **Bonus 4:** tulis manifest Flatpak (13.3.5), bangun, lalu lihat `flatpak info --show-permissions`. Hapus satu izin dan lihat dampaknya.
+10. **Bonus 5:** verifikasi pengerasan paket dengan `readelf` (13.1.8) dan bandingkan dengan laporan `namcap`.
+
+**Cek pemahaman: mengapa paket harus diuji di lingkungan bersih?**
+
+Karena mesin pengembangan Anda penuh hal yang **kebetulan ada**: pustaka yang terpasang, variabel lingkungan, berkas konfigurasi, alat build. Semuanya menyembunyikan dua kelas kesalahan:
+1. **Dependensi yang tidak dideklarasikan** (`depends` kurang): aplikasi berjalan di mesin Anda karena pustaka itu kebetulan terpasang, tetapi gagal di mesin pengguna.
+2. **Ketergantungan pada keadaan lokal**: aplikasi diam-diam memakai berkas, `PATH`, atau variabel yang hanya ada di lingkungan Anda.
+
+Lingkungan bersih (chroot, kontainer, VM) hanya berisi yang Anda **deklarasikan**, sehingga kekurangan itu langsung ketahuan sebelum pengguna yang menemukannya. Ia juga memaksa paket memasang hanya ke tempat yang semestinya dan bisa dicopot bersih, serta membuat hasil build dapat diulang.
+
+---
+
 
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
