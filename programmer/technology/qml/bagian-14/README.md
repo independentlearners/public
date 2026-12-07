@@ -908,6 +908,1009 @@ Karena string itu **dikompilasi dan dijalankan sebagai kode** (QML dan JavaScrip
 
 Modul 13.1 selesai. Berikutnya **Modul 13.2 — Integrasi Platform Desktop Linux** (direktori XDG dan `QStandardPaths`, berkas `.desktop`, notifikasi dan tray lewat D-Bus, portal, layanan systemd user, perbedaan Wayland dan X11).
 
+Koreksi untuk Modul 13.1: dua tautan di daftar referensi yang salah sebelumnya.
+- Panduan validator Qt Quick yang benar adalah https://doc.qt.io/qt-6/qtquick-input-textinput.html (halaman "Qt Quick Text Input Handling and Validators"). Tautan `qtquick-modelviewsdata-validators.html` yang saya tulis tidak ada.
+- Untuk contoh bubblewrap di Arch Wiki, bentuk URL yang saya temukan di hasil pencarian adalah https://wiki.archlinux.org/title/Bubblewrap_examples.
+
+---
+
+# Audit singkat sebelum materi
+
+Pencocokkan teks kurikulum Modul 13.2 dengan Desktop Entry Specification 1.5, XDG Base Directory Specification 0.8, dokumentasi `QStandardPaths`, tray, portal, systemd user, dan catatan Wayland dari Qt dan KDE:
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan dan prasyarat | Logis. Prasyaratnya: 10.6 (D-Bus), 12.3 (mode uji `QStandardPaths`), 13.1 (portal, sandbox, rahasia). Modul ini menyiapkan bahan untuk 13.3 (packaging). | Tidak ada perubahan |
+| 2 | Tabel "Kebutuhan → Pendekatan" | Semua baris benar. `QStandardPaths` punya `StateLocation` sejak Qt 6.7, dan itu tempat yang tepat untuk riwayat dan keadaan. Setahu saya Qt tak menyertakan parser TOML. | Dilengkapi di 13.2.1 |
+| 3 | `hello.desktop` pada contoh | Valid secara spesifikasi. Perbaikannya: nama berformat *reverse-DNS* (`org.example.HelloQt.desktop`), `Exec` yang pasti ditemukan (path absolut), ikon terpasang, `Terminal`, `Keywords`, validasi dengan `desktop-file-validate`, dan `setDesktopFileName` agar cocok di Wayland. | Diperkuat di 13.2.2 |
+| 4 | "Ikon tray: StatusNotifierItem lewat D-Bus" | Benar. Dokumentasi Qt menyatakan `QSystemTrayIcon` berfungsi di semua lingkungan desktop Linux yang mengimplementasikan spesifikasi StatusNotifierItem D-Bus, termasuk KDE, GNOME, Xfce, LXQt, dan DDE. Tetapi sejak GNOME Shell 3.26 tidak semua alasan aktivasi didukung tanpa ekstensi shell. Untuk QML ada `Qt.labs.platform.SystemTrayIcon`, yang bersifat eksperimental. | **TAMBAHAN**: jalur QML, perilaku GNOME, degradasi anggun |
+| 5 | "Notifikasi: D-Bus (Modul 10.6)" | Benar. Belum ada: tanda tangan `Notify`, semantik `expire_timeout`, `GetCapabilities`, dan risiko markup di isi notifikasi. | **TAMBAHAN** |
+| 6 | Portal | Penjelasan ringkas tepat. Belum ada: cara Qt memakai portal (`QT_QPA_PLATFORMTHEME=xdgdesktopportal`), konfigurasi `portals.conf`, dan fakta bahwa sandbox buatan sendiri tidak otomatis menjadi "aplikasi tersandbox" bagi portal. | **TAMBAHAN** |
+| 7 | Layanan systemd user | Benar, tetapi kurang: pengimporan environment untuk aplikasi GUI, `graphical-session.target`, XDG autostart, pengerasan, kredensial. | **TAMBAHAN** |
+| 8 | Wayland vs X11 | Contoh posisi mutlak benar. Qt sendiri menyatakan bahwa pada XDG Shell pemanggilan untuk mengatur posisi jendela diabaikan. | Diperjelas dengan fakta Qt dan KDE |
+| 9 | Hal yang belum terdaftar | Skema URL dan MIME, aktivasi D-Bus, autostart, aplikasi satu instans, identitas aplikasi yang konsisten. | **TAMBAHAN** di 13.2.2, 13.2.3, dan 13.2.5 |
+
+Satu catatan lingkup: "Quickshell" pada baris terakhir tabel kurikulum dibahas di dokumen terpisah, jadi di sini hanya disebut sebagai penunjuk.
+
+---
+
+# Modul 13.2 — Integrasi Platform Desktop Linux
+
+```
+ 13.1 Keamanan [selesai] ─▶ ► 13.2 Integrasi Desktop ◄ ─▶ 13.3 Packaging ─▶ 13.4 Rekayasa PL
+                            (aplikasi menjadi "tetangga yang baik" di desktop)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab
+- **13.2.1** Direktori XDG dan `QStandardPaths` `[+ lima ember, QSaveFile, izin 0700, format konfigurasi]`
+- **13.2.2** Berkas `.desktop` dan ikon `[+ penamaan reverse-DNS, kode Exec, app_id Wayland, skema URL dan MIME, aksi, autostart, aktivasi D-Bus]`
+- **13.2.3** Notifikasi dan tray lewat D-Bus `[+ tanda tangan Notify, busctl, QML SystemTrayIcon, degradasi anggun, aplikasi satu instans]`
+- **13.2.4** Portal `[+ platform theme Qt, portals.conf, diagnosis, xdg-dbus-proxy]`
+- **13.2.5** Layanan systemd user `[+ environment GUI, graphical-session.target, pengerasan, kredensial, autostart XDG]`
+- **13.2.6** Perbedaan Wayland dan X11 untuk aplikasi `[+ tabel dampak, pola posisi jendela, alat diagnosis]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan cara membuat aplikasi Qt Quick bersikap seperti warga yang baik di desktop Linux:
+- **Tahu di mana menaruh berkas** (direktori XDG).
+- **Muncul dengan benar** di menu dan dock (berkas `.desktop`, ikon, `app_id`).
+- **Berbicara dengan layanan desktop** (notifikasi, tray) lewat D-Bus.
+- **Meminta akses lewat portal**, bukan mengambil sendiri.
+- **Berjalan di latar** sebagai layanan systemd user.
+- **Beradaptasi** dengan Wayland dan X11.
+
+Modul ini jembatan antara 13.1 (aplikasi yang aman) dan 13.3 (paket): paket di 13.3 hanya memasang berkas yang Anda definisikan di sini, ke lokasi yang dibahas di sini.
+
+## B. Konsep kunci dan filosofi
+
+**1. Tetangga yang baik memakai fasilitas bersama.** XDG, D-Bus, dan portal adalah standar bersama. Dengan memakainya, aplikasi menghormati pilihan pengguna (tema, penyedia notifikasi, backend portal, sandbox) dan ikut mendapat perbaikan keamanan lintas-aplikasi.
+
+**2. Satu identitas di semua tempat.** Satu ID berformat *reverse-DNS* menjadi nama berkas `.desktop`, nama ikon, `app_id` Wayland, nama D-Bus, dan nama unit atau ID Flatpak (13.3):
+
+```
+                     org.example.HelloQt   ◄── satu identitas
+ ┌──────────────┬────────────┬──────────────┬──────────────┬─────────────────┐
+ │ berkas       │ ikon tema  │ app_id       │ nama D-Bus   │ unit systemd /  │
+ │ .desktop     │ (hicolor)  │ Wayland      │ (satu        │ ID Flatpak      │
+ │              │            │              │  instans)    │                 │
+ └──────────────┴────────────┴──────────────┴──────────────┴─────────────────┘
+```
+
+**3. Lima ember berkas.** Pisahkan menurut sifatnya, supaya pengguna bisa mencadangkan, membersihkan, atau memindahkannya dengan tepat:
+
+```
+ $XDG_CONFIG_HOME   ~/.config        pengaturan yang diubah pengguna
+ $XDG_DATA_HOME     ~/.local/share   data pengguna yang berharga
+ $XDG_STATE_HOME    ~/.local/state   riwayat, tata letak, keadaan yang bisa dipulihkan
+ $XDG_CACHE_HOME    ~/.cache         bisa dibuat ulang, boleh dihapus kapan saja
+ $XDG_RUNTIME_DIR   /run/user/UID    soket dan kunci, hilang saat logout
+```
+
+**4. Degradasi anggun.** Tray tak ada di GNOME polos, server notifikasi bisa tak berjalan, portal bisa tak terpasang, Wayland melarang hal tertentu. Fungsi **esensial** tak boleh bergantung pada integrasi opsional. Deteksi, lalu sediakan jalan lain.
+
+**5. Integrasi adalah permukaan serangan** (kaitan ke 13.1). Argumen `Exec` (`%u`, `%f`), URL dari skema khusus, isi notifikasi, dan hasil portal semua adalah masukan dari pihak lain. Validasi seperti di 13.1.2.
+
+**6. Izin berbasis niat pengguna.** Portal memberi akses karena pengguna **memilih sesuatu** di dialog, bukan karena aplikasi mengaku butuh seluruh `$HOME`.
+
+**Untuk pembaca non-IT:** aplikasi yang baik seperti penyewa yang baik. Ia menaruh barang di rak yang disediakan (XDG), memasang namanya di papan penghuni dengan benar (`.desktop`), menitip pesan lewat resepsionis (D-Bus), meminta kunci kamar lain lewat penjaga (portal), dan tidak memaksa memindahkan perabot gedung (Wayland).
+
+## C. Persiapan lab
+
+Proyek baru `hello-qt` (contoh yang sama akan dipakai 13.3 untuk packaging):
+
+```
+hello-qt/
+├── CMakeLists.txt
+├── main.cpp
+├── Main.qml
+└── data/
+    ├── org.example.HelloQt.desktop.in
+    └── org.example.HelloQt.svg
+```
+
+`main.cpp`:
+
+```cpp
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QStandardPaths>
+#include <QTextStream>
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setOrganizationName(QStringLiteral("example"));
+    QGuiApplication::setApplicationName(QStringLiteral("hello-qt"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("org.example.HelloQt"));
+
+    QTextStream out(stdout);
+    const auto cetak = [&out](const char *nama, QStandardPaths::StandardLocation lok) {
+        out << nama << QStandardPaths::writableLocation(lok) << '\n';
+    };
+    cetak("config : ", QStandardPaths::AppConfigLocation);
+    cetak("data   : ", QStandardPaths::AppDataLocation);
+    cetak("state  : ", QStandardPaths::StateLocation);
+    cetak("cache  : ", QStandardPaths::CacheLocation);
+    cetak("runtime: ", QStandardPaths::RuntimeLocation);
+    out.flush();
+
+    QQmlApplicationEngine engine;
+    engine.loadFromModule("HelloQt", "Main");
+    return app.exec();
+}
+```
+
+`Main.qml`:
+
+```qml
+import QtQuick
+
+Window {
+    width: 420
+    height: 200
+    visible: true
+    title: qsTr("Hello Qt")
+
+    Text {
+        anchors.centerIn: parent
+        text: "platform: " + Qt.platform.pluginName
+    }
+}
+```
+
+`CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(HelloQt VERSION 0.1.0 LANGUAGES CXX)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
+qt_standard_project_setup(REQUIRES 6.8)
+
+qt_add_executable(hello main.cpp)
+qt_add_qml_module(hello URI HelloQt VERSION 1.0 QML_FILES Main.qml)
+target_link_libraries(hello PRIVATE Qt6::Quick)
+
+include(GNUInstallDirs)
+
+configure_file(data/org.example.HelloQt.desktop.in
+               ${CMAKE_BINARY_DIR}/org.example.HelloQt.desktop @ONLY)
+
+install(TARGETS hello RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_BINARY_DIR}/org.example.HelloQt.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/org.example.HelloQt.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+```
+
+`data/org.example.HelloQt.svg`:
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#33bb88"/>
+  <text x="64" y="86" font-size="72" text-anchor="middle" fill="white" font-family="sans-serif">Q</text>
+</svg>
+```
+
+Isi `.desktop.in` dibuat di 13.2.2.
+
+**Bedah kata per kata:**
+- `setOrganizationName` dan `setApplicationName` memengaruhi lokasi `QStandardPaths` dan `QSettings` (13.2.1). Keduanya wajib diisi sebelum memakai `QSettings` bawaan.
+- `setDesktopFileName` (tanpa akhiran `.desktop`) menetapkan identitas aplikasi untuk desktop. Di Wayland ia menjadi `app_id`.
+- `include(GNUInstallDirs)` memberi variabel standar seperti `CMAKE_INSTALL_BINDIR` (`bin`), `CMAKE_INSTALL_DATADIR` (`share`).
+- `configure_file(... @ONLY)` mengisi `@NAMA@` di berkas `.in` dengan nilai variabel CMake. Di sini untuk menyisipkan path absolut `Exec`.
+
+**Bangun dan pasang ke prefix pengguna (tanpa root):**
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+cmake --build build
+cmake --install build
+sudo pacman -S --needed desktop-file-utils      # alat validasi
+```
+
+Prefix ditetapkan saat **konfigurasi** supaya `Exec` terisi path yang benar. Perintah terakhir memasang `desktop-file-validate` dan `update-desktop-database`.
+
+---
+
+## 13.2.1 Direktori XDG dan `QStandardPaths`
+
+> *Rak yang tepat membuat rumah tetap rapi.*
+
+**Konsep.** Spesifikasi XDG Base Directory (versi 0.8) menetapkan satu direktori dasar per jenis berkas. Aturan penting dari spesifikasi:
+
+| Variabel | Bawaan bila tak diset | Untuk |
+|---|---|---|
+| `$XDG_CONFIG_HOME` | `~/.config` | Pengaturan pengguna |
+| `$XDG_DATA_HOME` | `~/.local/share` | Data pengguna |
+| `$XDG_STATE_HOME` | `~/.local/state` | Keadaan yang bertahan antar restart tapi tak cukup penting untuk disimpan di data (riwayat, tata letak, berkas terbuka, undo) |
+| `$XDG_CACHE_HOME` | `~/.cache` | Data non-esensial yang bisa dibuat ulang |
+| `$XDG_RUNTIME_DIR` | tak ada bawaan | Soket, pipa; harus milik pengguna, mode `0700`, hilang saat logout, jangan taruh berkas besar |
+| `$XDG_DATA_DIRS` | `/usr/local/share:/usr/share` | Jalur pencarian data (setelah `DATA_HOME`) |
+| `$XDG_CONFIG_DIRS` | `/etc/xdg` | Jalur pencarian konfigurasi |
+| `~/.local/bin` | n/a | Executable pengguna (sebaiknya ada di `PATH`) |
+
+Aturan lain dari spesifikasi:
+- Semua path harus **absolut**. Path relatif dianggap tidak sah dan diabaikan.
+- Bila direktori tujuan belum ada, buat dengan izin **`0700`**. Bila sudah ada, jangan ubah izinnya.
+- Aplikasi harus siap bila berkas tak bisa ditulis atau dibaca, dan boleh menampilkan galat.
+
+**Pemetaan ke `QStandardPaths`.** Nilai berikut untuk organisasi `example` dan aplikasi `hello-qt`; bentuk persisnya bisa Anda lihat dengan menjalankan lab.
+
+| Kebutuhan | `QStandardPaths` | Contoh |
+|---|---|---|
+| Konfigurasi aplikasi | `AppConfigLocation` | `~/.config/example/hello-qt` |
+| Data aplikasi | `AppDataLocation` | `~/.local/share/example/hello-qt` |
+| Keadaan aplikasi | `StateLocation` (tersedia sejak Qt 6.7) | `~/.local/state/example/hello-qt` |
+| Cache aplikasi | `CacheLocation` | `~/.cache/example/hello-qt` |
+| Runtime | `RuntimeLocation` (generik) | `/run/user/1000` |
+
+Jalankan lab:
+
+```bash
+./build/hello          # cetakan config/data/state/cache/runtime muncul di terminal
+```
+
+Nilai yang dicetak adalah bukti, bukan klaim saya. Bila `organizationName` diisi, Qt menyisipkannya sebagai folder tambahan sebelum nama aplikasi. Konsistenkan nama ini sejak awal, karena mengubahnya nanti memindahkan seluruh lokasi data pengguna.
+
+Untuk membaca berkas bawaan sistem ditambah pengguna, pakai `QStandardPaths::locate()` atau `locateAll()`. `standardLocations()` mengembalikan jalur yang dapat ditulis lebih dulu (bila diketahui), diikuti lokasi tambahan seperti cadangan tingkat pengguna dan sistem. Penulisan selalu ke `writableLocation()`.
+
+**Menyiapkan folder dengan izin aman dan menulis secara atomik:**
+
+```cpp
+#include <QDir>
+#include <QFile>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+bool siapkanDir(const QString &jalur)
+{
+    if (!QDir().mkpath(jalur))
+        return false;
+    return QFile::setPermissions(jalur, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);  // 0700
+}
+
+bool simpanBerkas(const QString &nama, const QByteArray &isi)
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    if (!siapkanDir(dir))
+        return false;
+    QSaveFile f(dir + QLatin1Char('/') + nama);
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(isi);
+    return f.commit();           // mengganti berkas lama secara atomik
+}
+```
+
+**Bedah:**
+- `QDir().mkpath()` membuat seluruh rantai folder.
+- `setPermissions(... ReadOwner | WriteOwner | ExeOwner)` memberi izin `rwx` hanya untuk pemilik (0700).
+- `QSaveFile` menulis ke berkas sementara, lalu `commit()` menggantinya secara atomik. Bila program mati di tengah, berkas lama tetap utuh, jadi tak ada konfigurasi setengah tertulis.
+
+**Format konfigurasi dan tujuannya:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| `QSettings` | Preferensi sederhana | Berkas INI di `~/.config/<org>/<app>.conf`. **Jangan** untuk rahasia (13.1.5). |
+| QML `Settings` (`import QtCore`, Qt 6.5+) | Pengaturan terikat properti QML | Memakai `QSettings`, jadi perlu nama organisasi dan aplikasi |
+| JSON (`QJsonDocument`) | Konfigurasi terstruktur kecil | Tulis dengan `QSaveFile`. Validasi saat membaca |
+| TOML | Konfigurasi yang diedit manusia | Pustaka pihak ketiga (Qt tak menyertakan parser) |
+| SQLite (`QtSql`) | Data banyak atau berelasi | Taruh di `AppDataLocation`, bukan `/tmp` |
+
+**Keamanan dan keandalan:**
+- Jangan menulis ke `/tmp` dengan nama yang bisa ditebak. Pakai `QTemporaryFile` atau `QTemporaryDir` (nama acak, izin ketat).
+- Soket dan kunci ke `$XDG_RUNTIME_DIR`, bukan `$HOME`.
+- Mode uji: `QStandardPaths::setTestModeEnabled(true)` (Modul 12.3) agar tes tak menyentuh data asli.
+
+**Perintah untuk memeriksa:**
+
+| Perintah | Tujuan |
+|---|---|
+| `echo "$XDG_CONFIG_HOME"` | Apakah diset (kosong berarti pakai bawaan) |
+| `systemd-path user-configuration` | Direktori konfigurasi pengguna menurut systemd (tanpa argumen mencetak semua nama yang tersedia) |
+| `xdg-user-dir DOWNLOAD` | Folder pengguna seperti Unduhan (paket `xdg-user-dirs`) |
+| `ls -ld "$XDG_RUNTIME_DIR"` | Pastikan mode `drwx------` dan pemilik Anda |
+
+---
+
+## 13.2.2 Berkas `.desktop` dan ikon
+
+> *Nama yang benar di papan penghuni membuat tamu menemukan Anda.*
+
+**Konsep.** Berkas `.desktop` (Desktop Entry Specification 1.5) memberi tahu menu, dock, dan peluncur: nama, ikon, cara menjalankan, kategori, dan tipe berkas yang dibuka.
+
+**Contoh kurikulum** (`hello.desktop`) valid:
+
+```
+[Desktop Entry]
+Type=Application
+Name=Hello Qt
+Exec=hello
+Icon=hello
+Categories=Utility;
+```
+
+Hanya `Type` dan `Name` yang wajib (selain `Exec`, kecuali `DBusActivatable`). Kelemahannya: `Exec=hello` mengandalkan `PATH` milik peluncur, `Icon=hello` mengandalkan ikon yang belum tentu terpasang, dan namanya tidak berformat *reverse-DNS*.
+
+**Penamaan.** Spesifikasi menyatakan bagian nama berkas sebelum `.desktop` sebaiknya merupakan nama *well-known* D-Bus yang sah, dengan konvensi *reverse DNS*: domain terbalik dalam huruf kecil, diikuti nama aplikasi bergaya CamelCase. Contoh: `org.example.FooViewer`. Tanda hubung dalam nama diperbolehkan tetapi tidak dianjurkan (tak diizinkan dalam sebagian penggunaan terkait seperti ID Flatpak). Bila domain mengandung tanda hubung, ganti dengan garis bawah.
+
+**ID berkas desktop.** ID dihitung dari path relatif terhadap `$XDG_DATA_DIRS`, tanpa awalan `applications/`, dan `/` menjadi `-`. Bila ada beberapa berkas ber-ID sama, yang pertama dalam urutan prioritas menang. `~/.local/share/applications/` mengalahkan `/usr/share/applications/`, yang memungkinkan penimpaan per pengguna.
+
+**Versi yang diperbaiki** (`data/org.example.HelloQt.desktop.in`; `@CMAKE_INSTALL_FULL_BINDIR@` diisi CMake):
+
+```
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Hello Qt
+GenericName=Aplikasi contoh
+Comment=Contoh integrasi desktop dengan Qt Quick
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hello
+Icon=org.example.HelloQt
+Terminal=false
+Categories=Utility;
+Keywords=qt;qml;contoh;
+StartupNotify=true
+```
+
+**Kunci penting** (dari spesifikasi):
+
+| Kunci | Fungsi |
+|---|---|
+| `Type` (wajib) | `Application`, `Link`, atau `Directory` |
+| `Name` (wajib) | Nama yang tampil. Bisa dilokalkan, mis. `Name[id]=...` |
+| `Exec` | Perintah. Wajib kecuali `DBusActivatable=true` |
+| `Icon` | Nama ikon tema (tanpa ekstensi) atau path absolut |
+| `Terminal` | Menjalankan di jendela terminal |
+| `Categories` | Kategori menu (Desktop Menu Specification) |
+| `Keywords` | Kata kunci pencarian (tidak ditampilkan) |
+| `MimeType` | Tipe MIME yang bisa dibuka aplikasi |
+| `Actions` | Aksi tambahan (menu klik kanan) |
+| `StartupNotify`, `StartupWMClass` | Umpan balik peluncuran, pencocokan jendela di X11 |
+| `DBusActivatable` | Peluncuran lewat D-Bus (butuh nama D-Bus yang cocok) |
+| `NoDisplay` | Ada tetapi tidak muncul di menu |
+| `Hidden` | Setara berkas tidak ada |
+| `OnlyShowIn`, `NotShowIn` | Tampil hanya di (atau tidak di) desktop tertentu menurut `$XDG_CURRENT_DESKTOP` |
+| `TryExec` | Sembunyikan entri bila programnya tak terpasang |
+| `SingleMainWindow` | Petunjuk: aplikasi satu jendela utama |
+| `PrefersNonDefaultGPU` | Petunjuk: lebih suka GPU diskret |
+
+**Kode `Exec`.** Kode medan diperluas oleh peluncur:
+
+| Kode | Arti |
+|---|---|
+| `%f` / `%F` | Satu berkas / daftar berkas |
+| `%u` / `%U` | Satu URL / daftar URL |
+| `%i` | Menjadi dua argumen: `--icon` lalu nilai `Icon` |
+| `%c` | Nama aplikasi yang diterjemahkan |
+| `%k` | Lokasi berkas desktop |
+| `%%` | Tanda persen literal |
+
+Aturan: paling banyak satu dari `%f %F %u %U`, kode tak boleh dipakai di dalam argumen bertanda kutip, dan `%F`, `%U`, `%i` harus berdiri sendiri sebagai argumen.
+
+**Dua jebakan nyata:**
+1. **`%i` untuk aplikasi Qt.** Catatan porting KDE: pada Wayland argumen `--icon` hanya diterima `QGuiApplication` di platform XCB, sehingga `Exec=someapp %i %U` membuat aplikasi tak mau mulai di Wayland. Hindari `%i`, atau pakai `-qwindowicon`.
+2. **`%u`, `%U`, `%f`, `%F` membawa masukan dari pihak lain** (peramban, pengelola berkas). Perlakukan sebagai tak tepercaya (13.1.2): periksa skema dan path.
+
+**Identitas di Wayland dan X11.** Qt menetapkan `app_id` Wayland dari `QGuiApplication::desktopFileName()`, yang mengikuti konvensi reverse DNS, dan menurut xdg-shell `app_id` hanyalah nama tanpa akhiran `.desktop`. Catatan KDE menyatakan `setWindowIcon()` tidak lagi bekerja di Wayland (xdg-shell tak mengizinkan ikon per-jendela), sedangkan ikon aplikasi diambil dari berkas `.desktop` yang namanya harus berformat reverse domain. Karena itu `setDesktopFileName("org.example.HelloQt")` di lab wajib dan harus **persis sama** dengan nama berkas tanpa `.desktop`. Di X11, `StartupWMClass` mengaitkan jendela dengan entri.
+
+**Ikon.** Spesifikasi tema ikon: nama tanpa ekstensi, dicari di `hicolor` dan tema aktif. Taruh SVG di `share/icons/hicolor/scalable/apps/<nama>.svg` (atau PNG per ukuran di `share/icons/hicolor/<N>x<N>/apps/`). Dari QML, `icon.name: "document-open"` memakai ikon tema, dan `icon.source` untuk ikon yang ikut dalam resource.
+
+**Memasang dan memvalidasi (setelah `cmake --install` di C):**
+
+```bash
+desktop-file-validate ~/.local/share/applications/org.example.HelloQt.desktop
+update-desktop-database ~/.local/share/applications
+gio launch ~/.local/share/applications/org.example.HelloQt.desktop
+```
+
+**Bedah:**
+- `desktop-file-validate` memeriksa kepatuhan terhadap spesifikasi (galat dan peringatan). **Selalu** jalankan.
+- `update-desktop-database` memperbarui cache MIME (diperlukan bila ada `MimeType`).
+- `gio launch` menjalankan entri seperti peluncur, sehingga menguji `Exec` dan ikon dari konteks desktop.
+
+**Skema URL dan MIME [+ TAMBAHAN].** Untuk membuka tautan `hello://...`:
+
+```
+MimeType=x-scheme-handler/hello;
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/hello %u
+```
+
+```bash
+xdg-mime default org.example.HelloQt.desktop x-scheme-handler/hello
+update-desktop-database ~/.local/share/applications
+xdg-open 'hello://halaman/beranda'
+```
+
+Aplikasi menerima URL itu sebagai argumen. Ingat 13.1.2: URL ini boleh dikirim siapa saja (halaman web mana pun), jadi gunakan **daftar putih kunci** dan jangan percaya isinya.
+
+**Aksi, autostart, dan aktivasi D-Bus [+ TAMBAHAN]:**
+- **Aksi** (`Actions=BukaBaru;` + grup `[Desktop Action BukaBaru]`): item tambahan di menu klik kanan.
+- **Autostart:** salin entri ke `~/.config/autostart/` (Autostart Specification). `Hidden=true` menonaktifkan. Lihat 13.2.5 untuk integrasi dengan systemd.
+- **Aktivasi D-Bus** (`DBusActivatable=true`): peluncur mengirim pesan D-Bus alih-alih menjalankan `Exec`, sehingga instans yang sudah berjalan dapat diaktifkan. Spesifikasi mengharuskan tetap menyertakan `Exec` demi kompatibilitas. Nama D-Bus aplikasi harus cocok dengan ID berkas desktop.
+
+**Pilihan lain:**
+
+| Opsi | Tujuan |
+|---|---|
+| `install(FILES ...)` di CMake (di atas) | Pemasangan yang direproduksi, untuk paket |
+| `xdg-desktop-menu install --novendor berkas.desktop` | Memasang entri dari skrip |
+| `xdg-icon-resource install --novendor --size 128 ikon.png org.example.HelloQt` | Memasang ikon dari skrip |
+| Penulisan manual ke `~/.local/share/applications` | Uji cepat saja |
+
+---
+
+## 13.2.3 Notifikasi dan tray lewat D-Bus
+
+> *Kabar yang baik datang lewat saluran yang tepat.*
+
+**Notifikasi.** Spesifikasi menetapkan bahwa server notifikasi mengambil layanan `org.freedesktop.Notifications` di bus sesi, dan mengimplementasikan antarmuka dengan nama yang sama pada objek `/org/freedesktop/Notifications`.
+
+Metode utama `Notify` bertanda tangan **`susssasa{sv}i`** (kembalian `u`, ID notifikasi):
+
+| Argumen | Tipe | Arti |
+|---|---|---|
+| `app_name` | `s` | Nama aplikasi |
+| `replaces_id` | `u` | ID notifikasi yang diganti (`0` = baru) |
+| `app_icon` | `s` | Nama ikon tema atau path |
+| `summary` | `s` | Judul satu baris |
+| `body` | `s` | Isi |
+| `actions` | `as` | Pasangan (kunci, label) tombol aksi |
+| `hints` | `a{sv}` | Petunjuk: `urgency` (byte 0 rendah, 1 normal, 2 kritis), `desktop-entry`, `category`, `transient`, dan lain-lain |
+| `expire_timeout` | `i` | ms. `0` = tak kedaluwarsa, bilangan negatif = bawaan server |
+
+Metode lain: `GetCapabilities` (kemampuan server: `actions`, `body`, `body-markup`, `persistence`, dan lain-lain), `GetServerInformation`, `CloseNotification`. Sinyal: `ActionInvoked`, `NotificationClosed`.
+
+**Dari terminal** (cara cepat menguji dan belajar):
+
+```bash
+notify-send -a hello-qt -i dialog-information -u normal -t 5000 "Halo" "Dikirim lewat notify-send"
+
+busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications \
+       org.freedesktop.Notifications GetServerInformation
+busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications \
+       org.freedesktop.Notifications Notify 'susssasa{sv}i' \
+       "hello-qt" 0 "dialog-information" "Halo" "Dikirim lewat busctl" 0 0 5000
+busctl --user monitor org.freedesktop.Notifications
+```
+
+**Bedah `busctl ... Notify`:**
+- `call SERVICE OBJEK ANTARMUKA METODE TANDATANGAN ARGUMEN...` memanggil metode D-Bus.
+- Argumen mengikuti tanda tangan satu per satu: `"hello-qt"` (s), `0` (u), `"dialog-information"` (s), judul (s), isi (s).
+- Untuk larik, tulis **jumlah elemen** lalu elemennya. Karena `actions` (as) dan `hints` (a{sv}) kosong, keduanya ditulis `0`. Terakhir `5000` (i).
+- Tanda tangan diberi tanda kutip tunggal agar kurung kurawalnya tak ditafsirkan shell.
+
+**Dari Qt (C++, modul `Qt6::DBus`):**
+
+```cpp
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QVariantMap>
+
+uint kirimNotifikasi(const QString &judul, const QString &isi)
+{
+    QDBusMessage pesan = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("Notify"));
+
+    pesan << QStringLiteral("hello-qt")                  // app_name
+          << uint(0)                                     // replaces_id
+          << QStringLiteral("org.example.HelloQt")       // app_icon
+          << judul.left(80)                              // summary
+          << isi.left(400).toHtmlEscaped()               // body: lolos dari markup
+          << QStringList()                               // actions
+          << QVariantMap{ { QStringLiteral("desktop-entry"),
+                            QStringLiteral("org.example.HelloQt") } }   // hints
+          << int(5000);                                  // expire_timeout (ms)
+
+    const QDBusReply<uint> jawab = QDBusConnection::sessionBus().call(pesan);
+    return jawab.isValid() ? jawab.value() : 0;
+}
+```
+
+**Bedah:**
+- `createMethodCall(layanan, objek, antarmuka, metode)` membuat pesan pemanggilan.
+- `operator<<` menambah argumen secara berurutan. QtDBus memetakan `QString→s`, `uint→u`, `QStringList→as`, `QVariantMap→a{sv}`, `int→i`.
+- `.left(80)` dan `.left(400)` membatasi panjang. `toHtmlEscaped()` melarikan `<`, `>`, `&` karena sebagian server merender markup terbatas di `body`. Isi dari sumber luar bisa dipakai menipu (13.1.2).
+- Hint `desktop-entry` mengaitkan notifikasi dengan entri desktop Anda (ikon dan pengaturan per aplikasi).
+- `sessionBus().call(pesan)` **memblokir** hingga ada jawaban (atau waktu habis). Untuk UI, pakai `asyncCall` dengan `QDBusPendingCallWatcher`.
+
+Bungkus fungsi ini dalam kelas C++ dengan `QML_ELEMENT` dan satu metode `Q_INVOKABLE kirim(judul, isi)` (Fase 10). Jangan mengekspos D-Bus mentah ke QML.
+
+**Tray: bagaimana cara kerjanya.** Tray modern di Linux memakai **StatusNotifierItem** (SNI): aplikasi mendaftarkan ikonnya ke layanan *watcher*, dan panel menggambarnya. Qt menanganinya untuk Anda. `QSystemTrayIcon` didukung di semua lingkungan desktop Linux yang mengimplementasikan SNI via D-Bus, termasuk KDE, GNOME, Xfce, LXQt, dan DDE. Namun sejak GNOME Shell 3.26, tidak semua alasan aktivasi didukung tanpa ekstensi shell yang terpasang. Jadi **jangan menjadikan tray satu-satunya jalan** untuk memunculkan jendela.
+
+**Tray dari QML** (`Qt.labs.platform`):
+
+```qml
+import QtQuick
+import Qt.labs.platform as Platform
+
+Window {
+    id: jendela
+    width: 420
+    height: 200
+    visible: true
+
+    function tampilkan() {
+        jendela.show()
+        jendela.raise()
+        jendela.requestActivate()
+    }
+
+    Platform.SystemTrayIcon {
+        id: tray
+        visible: true
+        icon.name: "org.example.HelloQt"
+        tooltip: "Hello Qt"
+        menu: Platform.Menu {
+            Platform.MenuItem { text: qsTr("Tampilkan"); onTriggered: jendela.tampilkan() }
+            Platform.MenuItem { text: qsTr("Keluar");    onTriggered: Qt.quit() }
+        }
+        onActivated: (reason) => {
+            if (reason === Platform.SystemTrayIcon.Trigger)
+                jendela.tampilkan()
+        }
+    }
+
+    onClosing: (close) => {
+        if (tray.available) {        // sembunyi ke tray HANYA bila tray ada
+            close.accepted = false
+            jendela.hide()
+        }
+    }
+}
+```
+
+**Catatan wajib dari dokumentasi:** Modul Qt Labs Platform memakai Qt Widgets sebagai cadangan pada platform tanpa implementasi native, sehingga aplikasi yang memakainya harus menautkan QtWidgets dan memakai `QApplication`, bukan `QGuiApplication`. Modul ini juga bersifat eksperimental, dan tipe di modul Qt.labs tidak dijamin kompatibel di versi mendatang. Perubahan pada `main.cpp` dan CMake:
+
+```cpp
+#include <QApplication>
+// ...
+QApplication app(argc, argv);                    // ganti QGuiApplication
+QApplication::setQuitOnLastWindowClosed(false);  // tutup jendela ≠ keluar (bila tray ada)
+```
+
+```cmake
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Widgets DBus)
+target_link_libraries(hello PRIVATE Qt6::Quick Qt6::Widgets Qt6::DBus)
+```
+
+Cek ketersediaan modul di sistem Anda: `pacman -Ql qt6-declarative | grep labs/platform | head`.
+
+**Pilihan lain untuk tray:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| `Qt.labs.platform.SystemTrayIcon` (QML) | Aplikasi QML | Eksperimental, butuh `QApplication` |
+| `QSystemTrayIcon` (C++ Widgets) | Aplikasi dengan Widgets | Stabil, API lengkap |
+| Implementasi SNI sendiri lewat QtDBus | Kontrol penuh | Banyak pekerjaan |
+| KStatusNotifierItem (KF6), libayatana-appindicator | Integrasi lebih dalam (terutama KDE atau GNOME) | Dependensi tambahan |
+
+**Aplikasi satu instans [+ TAMBAHAN].** Pola umum: aplikasi meminta nama D-Bus yang sama dengan ID-nya (`org.example.HelloQt`). Bila `registerService()` gagal karena sudah ada pemilik, instans kedua meminta yang pertama menampilkan jendela (`org.freedesktop.Application.Activate`), lalu keluar. Pola ini cocok dengan `DBusActivatable=true` (13.2.2). Di ekosistem KDE ada `KDBusService` yang mengimplementasikannya. Untuk kasus sederhana tanpa D-Bus, `QLockFile` (berkas kunci di `RuntimeLocation`) juga cukup.
+
+---
+
+## 13.2.4 Portal
+
+> *Minta izin pada penjaga, jangan ambil kunci sendiri.*
+
+**Konsep.** Portal adalah antarmuka D-Bus yang dirancang untuk aplikasi tersandbox, menyediakan fasilitas seperti dialog buka berkas dan pengaturan desktop umum. Aplikasi tak mengakses sumber daya itu sendiri. Ia **meminta**, dan proses di luar sandbox (dengan persetujuan pengguna) yang melakukannya, lalu hanya menyerahkan hasil yang dipilih.
+
+```
+ aplikasi (di sandbox)                          di luar sandbox
+ ┌──────────────┐  D-Bus   ┌────────────────────────┐  dialog  ┌──────────┐
+ │ FileDialog   │ ───────▶ │ xdg-desktop-portal     │ ───────▶ │ pengguna │
+ │ (QML/Qt)     │          │  + backend (gtk/kde/..)│ ◀─────── │ memilih  │
+ │              │ ◀─────── │ hanya berkas terpilih  │          └──────────┘
+ └──────────────┘  hasil   └────────────────────────┘
+```
+
+**Portal yang umum:** pemilih berkas (`FileChooser`), membuka URL (`OpenURI`), `Notification`, `Settings` (mis. skema warna), `Screenshot` dan `ScreenCast`, `Inhibit`, `Secret`, `GlobalShortcuts`, kamera, dan lokasi. Layanannya `org.freedesktop.portal.Desktop` di objek `/org/freedesktop/portal/desktop`.
+
+**Qt dan portal.** Qt memakai portal lewat *platform theme* `xdgdesktopportal`. Tahu bahwa menetapkan `QT_QPA_PLATFORMTHEME=xdgdesktopportal` membuat dialog berkas aplikasi GUI memakai portal. Paket platform theme itu membuat Qt memakai dialog berkas native pada lingkungan Flatpak atau Snap. Periksa apakah pluginnya ada di sistem Anda: `pacman -Ql qt6-base | grep -i portal`.
+
+Dari QML, `FileDialog` dari `QtQuick.Dialogs` otomatis memakai dialog native bila tersedia:
+
+```qml
+import QtQuick
+import QtQuick.Dialogs
+
+FileDialog {
+    id: dialogBuka
+    title: qsTr("Pilih berkas teks")
+    fileMode: FileDialog.OpenFile
+    nameFilters: [qsTr("Teks (*.txt *.md)")]
+    onAccepted: console.log("dipilih:", selectedFile)
+}
+// pemanggilan: dialogBuka.open()
+```
+
+`selectedFile` adalah masukan: validasi seperti 13.1.2. Dalam Flatpak, jalurnya bisa berupa jalur dokumen virtual di bawah `/run/user/<uid>/doc/`.
+
+**Memilih backend: `portals.conf`.** Sejak xdg-desktop-portal 1.18.0, konfigurasi langsung sistem portal dianjurkan, misalnya `~/.config/xdg-desktop-portal/portals.conf` dengan bagian `[preferred]`, `default=kde`, dan `org.freedesktop.impl.portal.FileChooser=kde`. Rujukan lengkap: `man portals.conf`.
+
+**Diagnosis dan eksplorasi dari terminal:**
+
+```bash
+busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+    | grep -E 'portal\.(FileChooser|OpenURI|Notification|Settings)'
+
+busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+       org.freedesktop.portal.Settings Read ss org.freedesktop.appearance color-scheme
+
+/usr/lib/xdg-desktop-portal --replace --verbose
+```
+
+**Bedah:**
+- Perintah pertama menampilkan antarmuka portal yang tersedia di sesi Anda.
+- `Settings.Read` membaca kunci `color-scheme` dalam namespace `org.freedesktop.appearance` (umumnya 1 = gelap, 2 = terang, 0 = tak ada preferensi).
+- Perintah terakhir (dokumentasi kitty: menjalankan `xdg-desktop-portal` dengan opsi ganti dan verbose menampilkan banyak informasi debug yang menunjukkan backend mana yang dipilih untuk setiap layanan). Hentikan (Ctrl+C) setelah selesai dan biarkan sistem menjalankannya kembali.
+
+**Portal di dalam sandbox buatan sendiri (bubblewrap 13.1.6).** Dua hal penting:
+1. **Jangan pernah meneruskan soket bus sesi mentah** ke dalam sandbox. Itu sama dengan memberi akses ke semua layanan Anda dan memungkinkan pelarian dari sandbox. Gunakan `xdg-dbus-proxy` yang menyaring. Kebijakan bawaannya: klien hanya boleh berbicara dengan bus itu sendiri dan ID unik miliknya, dan semua klien lain tak terlihat.
+
+```bash
+xdg-dbus-proxy "$DBUS_SESSION_BUS_ADDRESS" "$XDG_RUNTIME_DIR/hello-bus" \
+    --filter --talk=org.freedesktop.Notifications \
+    --call='org.freedesktop.portal.*=*' \
+    --broadcast='org.freedesktop.portal.*=@/org/freedesktop/portal/*' &
+
+# di perintah bwrap:
+#   --ro-bind "$XDG_RUNTIME_DIR/hello-bus" "$XDG_RUNTIME_DIR/bus"
+#   --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$XDG_RUNTIME_DIR/bus"
+```
+
+Aturan portal di atas mengikuti contoh pada manual `xdg-dbus-proxy`. Opsi `--call=NAMA=ATURAN` dan `--broadcast=NAMA=ATURAN` membatasi panggilan dan sinyal, dan `.*` di akhir nama mencakup turunannya.
+
+2. **Portal membedakan aplikasi tersandbox lewat identitas yang dibuat Flatpak** (setahu saya, berkas `/.flatpak-info`). Sandbox buatan sendiri tak memilikinya, jadi portal memperlakukannya sebagai aplikasi biasa. Akibatnya, jalur berkas yang dikembalikan tak otomatis terjangkau dari dalam sandbox Anda. Untuk alur portal penuh, gunakan Flatpak (13.3.5).
+
+**Pilihan lain:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| `FileDialog` QML + platform theme portal | Dialog berkas konsisten | Pasang `QT_QPA_PLATFORMTHEME=xdgdesktopportal` bila perlu |
+| Panggilan D-Bus langsung ke portal | Portal yang tak dibungkus Qt (screenshot, secret) | Alurnya asinkron (objek `Request` dan sinyal `Response`) |
+| Flatpak | Aplikasi tersandbox dengan portal | 13.3.5 |
+| Tanpa portal (dialog Qt biasa) | Aplikasi tak tersandbox | Dialog bisa berbeda gaya antar desktop |
+
+---
+
+## 13.2.5 Layanan systemd user
+
+> *Pekerjaan latar yang baik berjalan tanpa diminta, dan berhenti tanpa meninggalkan jejak.*
+
+**Konsep.** Setiap pengguna punya manajer systemd sendiri (`systemd --user`). Unit pengguna menjalankan proses latar tanpa hak root, dengan log di journal dan pemulihan otomatis. Lokasinya: `~/.config/systemd/user/` (milik pengguna), `/usr/lib/systemd/user/` (paket), `/etc/systemd/user/` (administrator).
+
+**Layanan latar tanpa GUI** (`~/.config/systemd/user/hello-sync.service`):
+
+```ini
+[Unit]
+Description=Hello Qt, sinkronisasi latar belakang
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/hello-sync
+Restart=on-failure
+RestartSec=5
+StateDirectory=hello-qt
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now hello-sync.service
+systemctl --user status hello-sync.service
+journalctl --user -u hello-sync.service -f
+```
+
+**Bedah kata per kata:**
+- `%h` adalah *specifier* untuk direktori home pengguna.
+- `Type=simple`: proses yang dijalankan adalah proses utama. (Qt tidak memanggil `sd_notify`, jadi `Type=notify` tidak cocok kecuali Anda menambahkannya.)
+- `Restart=on-failure`: mulai ulang bila keluar dengan galat. `RestartSec=5` menunggu 5 detik.
+- `StateDirectory=hello-qt`: systemd membuat direktori keadaan untuk layanan. Di manajer pengguna ia berada di bawah `$XDG_STATE_HOME` (setahu saya mulai systemd 254), selaras dengan `StateLocation` di 13.2.1.
+- `NoNewPrivileges=yes` melarang proses menaikkan hak, `PrivateTmp=yes` memberi `/tmp` terpisah, `RestrictAddressFamilies` membatasi jenis soket, `SystemCallFilter=@system-service` hanya mengizinkan panggilan sistem layanan wajar.
+- `WantedBy=default.target`: `enable` membuat tautan sehingga layanan ikut mulai saat manajer pengguna mulai.
+- Manajer pengguna tidak punya target jaringan sistem seperti `network-online.target`. Jangan mengurutkan terhadapnya.
+
+Pengerasan lebih jauh sama dengan 13.1.6. Beberapa direktif sandbox pada manajer pengguna bergantung pada *user namespace*, jadi uji efeknya dan nilai dengan `systemd-analyze --user security hello-sync.service` (periksa `man systemd-analyze`). Hati-hati dengan `MemoryDenyWriteExecute=yes`, yang dapat merusak program ber-JIT. Untuk rahasia, `LoadCredential=` atau `systemd-creds` lebih baik daripada environment (13.1.5).
+
+**Aplikasi GUI sebagai layanan pengguna.** Aplikasi GUI butuh variabel sesi (`WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP`, ...) yang dimiliki sesi grafis, bukan manajer pengguna. Variabel diimpor ke lingkungan systemd dengan `systemctl --user import-environment` atau `dbus-update-activation-environment --systemd`, dan hanya memengaruhi unit yang dimulai setelahnya, bukan yang sudah berjalan. Kompositor biasanya melakukannya di awal sesi. Contohnya, labwc memberi tahu D-Bus dan systemd tentang `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE`, dan beberapa variabel lain saat mulai. Cek di terminal Anda:
+
+```bash
+systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|DISPLAY|XDG_CURRENT_DESKTOP'
+```
+
+Unit GUI (`~/.config/systemd/user/hello.service`):
+
+```ini
+[Unit]
+Description=Hello Qt (aplikasi GUI)
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/hello
+Slice=app.slice
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+**Bedah:**
+- `PartOf=graphical-session.target` membuat unit berhenti saat sesi grafis berhenti. `After=` mengatur urutan mulai.
+- `ConditionEnvironment=|WAYLAND_DISPLAY` dan `|DISPLAY`: tanda `|` berarti "salah satu dari kondisi ini cukup". Unit tidak dijalankan bila tak ada layar.
+- `Slice=app.slice` menaruhnya di *slice* aplikasi.
+- Catatan: systemd melarang memulai `graphical-session.target` langsung dan menganjurkan target khusus lingkungan desktop yang mengikatnya (misal `sway-session.target`), jadi tergantung kompositor Anda, ada langkah yang menyalakan target tersebut. Bila tak ada, `enable` tidak otomatis menjalankan unit saat login.
+
+Periksa sintaks unit sebelum memakainya: `systemd-analyze --user verify ~/.config/systemd/user/hello.service`.
+
+**Autostart XDG vs unit.** systemd membangkitkan unit dari berkas desktop di folder autostart lewat `systemd-xdg-autostart-generator`, yang dikumpulkan dalam `xdg-desktop-autostart.target`.
+
+| Aspek | Autostart `.desktop` (`~/.config/autostart/`) | Unit pengguna |
+|---|---|---|
+| Kesederhanaan | Tinggi (satu berkas) | Menengah |
+| Pemulihan otomatis | Tidak | `Restart=` |
+| Log | Sesuai desktop | `journalctl --user` |
+| Dependensi dan urutan | Terbatas | Penuh |
+| Pengerasan | Tidak | Direktif sandbox |
+
+**Pilihan terkait:**
+
+| Opsi | Tujuan |
+|---|---|
+| `loginctl enable-linger "$USER"` | Menjalankan layanan pengguna tanpa login (hanya untuk layanan non-GUI) |
+| `systemd-run --user --scope -- perintah` | Menjalankan sekali dengan pembatasan sumber daya |
+| Aktivasi D-Bus (`~/.local/share/dbus-1/services/*.service`) | Memulai layanan **sesuai permintaan** saat ada yang memanggil nama D-Bus-nya |
+| Mengikuti konvensi systemd untuk desktop (https://systemd.io/DESKTOP_ENVIRONMENTS/) | Penamaan unit aplikasi dan integrasi lebih dalam |
+
+---
+
+## 13.2.6 Perbedaan Wayland dan X11 untuk aplikasi
+
+> *Hormati batas yang dipasang demi pengguna.*
+
+**Konsep.** Wayland menggeser tanggung jawab dari aplikasi ke kompositor. Itu menutup kelas kebocoran (13.1.6), tetapi sejumlah kebiasaan era X11 tidak lagi berlaku bagi klien.
+
+**Dampak bagi aplikasi:**
+
+| Kebiasaan X11 | Wayland | Penyesuaian |
+|---|---|---|
+| Menaruh jendela di koordinat tertentu | Untuk kompositor desktop umum yang memakai XDG Shell, yang tidak mendukung penempatan manual, Qt mengabaikan panggilan untuk mengatur posisi jendela tingkat atas, dan saat ditanyakan posisinya selalu dikembalikan `QPoint(0, 0)`. Menurut pengembang KDE, pada Wayland memang diharapkan klien tak dapat mengendalikan penempatan pada tingkat protokol. | Jangan menyimpan dan memulihkan posisi. Simpan **ukuran** dan keadaan saja |
+| Komponen desktop (panel, OSD, wallpaper) di posisi bebas | Perlu protokol *layer-shell* | Qt memakai xdg-shell secara bawaan, tetapi dapat memakai layer-shell lewat `layer-shell-qt`. Atau pakai toolkit shell seperti Quickshell (dokumen terpisah) |
+| `QCursor::pos()` untuk menaruh menu | Di Wayland tak ada posisi kursor global; `QCursor::pos()` hanya bekerja dengan melacak event gerak tetikus, sehingga tidak boleh dipakai menaruh menu konteks | Gunakan posisi dari event yang memicu |
+| `setWindowIcon()` per jendela | Tidak bekerja (lihat 13.2.2) | Ikon dari berkas `.desktop` |
+| Menangkap layar, input global, `xdotool` | Klien tak boleh | Portal (`Screenshot`, `ScreenCast`, `GlobalShortcuts`) atau fitur kompositor |
+| Aplikasi saling mengintip input | Terisolasi | Keuntungan keamanan (13.1.6) |
+
+**Memilih dan mendeteksi platform:**
+
+```bash
+QT_QPA_PLATFORM=wayland ./build/hello      # paksa Wayland
+QT_QPA_PLATFORM=xcb ./build/hello          # paksa X11 (XWayland di sesi Wayland)
+./build/hello -platform wayland            # setara
+```
+
+Dari QML: `Qt.platform.pluginName` (di lab, teks "platform: ..." menampilkannya). Di C++: `QGuiApplication::platformName()`. Lingkungan sesi: `echo "$XDG_SESSION_TYPE $WAYLAND_DISPLAY $XDG_CURRENT_DESKTOP"`.
+
+**Pola yang benar untuk memulihkan geometri jendela:**
+
+```qml
+import QtQuick
+import QtCore
+
+Window {
+    id: win
+    readonly property bool bisaPosisi: Qt.platform.pluginName !== "wayland"
+    width: settings.lebar
+    height: settings.tinggi
+    visible: true
+
+    Settings {
+        id: settings
+        category: "Jendela"
+        property int lebar: 420
+        property int tinggi: 200
+        property int posX: 100
+        property int posY: 100
+    }
+
+    Component.onCompleted: if (bisaPosisi) { x = settings.posX; y = settings.posY }
+
+    onClosing: {
+        settings.lebar = width
+        settings.tinggi = height
+        if (bisaPosisi) { settings.posX = x; settings.posY = y }
+    }
+}
+```
+
+**Bedah:**
+- `Settings` (dari `import QtCore`, Qt 6.5+) menyimpan properti ke `QSettings` (perlu nama organisasi dan aplikasi dari `main.cpp`).
+- `bisaPosisi` menjadi `false` di Wayland, jadi posisi tidak disentuh (karena akan selalu `0,0` dan percuma).
+- Ukuran selalu disimpan dan dipulihkan, yang berlaku di semua platform.
+
+**Alat diagnosis:**
+
+| Alat | Tujuan |
+|---|---|
+| `WAYLAND_DEBUG=1 ./build/hello 2>&1 \| head -50` | Melihat pesan protokol Wayland antara aplikasi dan kompositor |
+| `wayland-info` (paket `wayland-utils`) | Daftar protokol yang didukung kompositor Anda |
+| Alat kompositor (`swaymsg -t get_tree`, `hyprctl clients`, dll.) | Memeriksa `app_id` dan geometri jendela |
+| `QT_DEBUG_PLUGINS=1` | Mengapa plugin platform gagal dimuat |
+
+**XWayland sebagai cadangan.** `QT_QPA_PLATFORM=xcb` menjalankan aplikasi lewat XWayland: kompatibel dengan perilaku lama (posisi mutlak), tetapi **kehilangan sebagian isolasi** Wayland. Gunakan hanya untuk aplikasi yang memang membutuhkannya, bukan sebagai bawaan.
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| XDG | Kumpulan standar freedesktop.org (Base Directory, Desktop Entry, dan lain-lain) |
+| `.desktop` | Berkas yang mendeskripsikan cara menjalankan dan menampilkan sebuah aplikasi |
+| ID berkas desktop | Pengenal turunan dari nama berkas, mis. `org.example.HelloQt.desktop` |
+| `app_id` | Pengenal aplikasi di Wayland, sama dengan nama berkas desktop tanpa `.desktop` |
+| `hicolor` | Tema ikon cadangan standar |
+| D-Bus | Sistem pesan antarproses. Bus sesi untuk layanan tingkat pengguna |
+| Nama well-known | Nama layanan D-Bus yang dapat ditemukan, mis. `org.freedesktop.Notifications` |
+| StatusNotifierItem (SNI) | Protokol D-Bus untuk ikon tray |
+| Portal | Layanan D-Bus yang memediasi akses ke sumber daya dengan persetujuan pengguna |
+| Backend portal | Implementasi portal per desktop (`-gtk`, `-kde`, `-gnome`, ...) |
+| Unit pengguna | Unit systemd yang dijalankan manajer pengguna (`systemd --user`) |
+| `graphical-session.target` | Target systemd yang aktif selama sesi grafis berjalan |
+| Linger | Mengizinkan manajer pengguna tetap berjalan tanpa login |
+| Kompositor | Server tampilan di Wayland yang menggambar dan mengatur jendela |
+| XDG Shell / layer-shell | Protokol Wayland untuk jendela aplikasi biasa / untuk komponen shell |
+| XWayland | Server X11 yang berjalan di dalam sesi Wayland |
+
+## E. Hubungan dengan modul lain
+
+```
+ 10.6 D-Bus (QtDBus) ─────┐
+ 12.3 setTestModeEnabled ─┤
+ 13.1 Keamanan ───────────┼─▶  13.2 Integrasi  ──┬─▶ 13.3 Packaging: memasang .desktop, ikon, unit, metainfo
+   (portal, sandbox,      │    Desktop            │        ke lokasi yang benar; Flatpak memakai portal
+    rahasia)              │                       └─▶ 13.4 Rekayasa: logging ke journal, kategori, versi,
+ 8.3 CMake install ───────┘                                catatan keputusan (mis. ADR memilih portal vs akses langsung)
+```
+
+## F. Sumber referensi
+
+**Spesifikasi freedesktop.org**
+- Desktop Entry Specification (1.5): https://specifications.freedesktop.org/desktop-entry/latest/
+  - Penamaan berkas: https://specifications.freedesktop.org/desktop-entry/latest/file-naming.html
+  - Kunci yang dikenali: https://specifications.freedesktop.org/desktop-entry/latest/recognized-keys.html
+  - Kunci `Exec`: https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html
+  - Aktivasi D-Bus: https://specifications.freedesktop.org/desktop-entry/latest/dbus.html
+  - Registrasi MIME: https://specifications.freedesktop.org/desktop-entry/latest/mime-types.html
+- XDG Base Directory Specification (0.8): https://specifications.freedesktop.org/basedir/latest/
+- Icon Theme Specification: https://specifications.freedesktop.org/icon-theme-spec/latest/
+- Desktop Menu Specification (kategori): https://specifications.freedesktop.org/menu-spec/latest/
+- Desktop Application Autostart Specification: https://specifications.freedesktop.org/autostart-spec/latest/
+- Desktop Notifications Specification: https://specifications.freedesktop.org/notification-spec/latest/
+- StatusNotifierItem: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/
+
+**Qt**
+- `QStandardPaths`: https://doc.qt.io/qt-6/qstandardpaths.html
+- `QSaveFile`: https://doc.qt.io/qt-6/qsavefile.html · `QSettings`: https://doc.qt.io/qt-6/qsettings.html
+- `QGuiApplication` (`desktopFileName`): https://doc.qt.io/qt-6/qguiapplication.html
+- Qt D-Bus: https://doc.qt.io/qt-6/qtdbus-index.html
+- `QSystemTrayIcon`: https://doc.qt.io/qt-6/qsystemtrayicon.html
+- `SystemTrayIcon` (Qt.labs.platform): https://doc.qt.io/qt-6/qml-qt-labs-platform-systemtrayicon.html
+- `FileDialog` (QtQuick.Dialogs): https://doc.qt.io/qt-6/qml-qtquick-dialogs-filedialog.html
+- Window and Dialog Widgets (Wayland Peculiarities): https://doc.qt.io/qt-6/application-windows.html
+- Qt Platform Abstraction: https://doc.qt.io/qt-6/qpa.html
+
+**Portal, D-Bus, Wayland**
+- XDG Desktop Portal: https://flatpak.github.io/xdg-desktop-portal/docs/
+- `portals.conf(5)`: https://man.archlinux.org/man/portals.conf.5
+- Arch Wiki, Uniform look for Qt and GTK applications (bagian portal): https://wiki.archlinux.org/title/Uniform_look_for_Qt_and_GTK_applications
+- `xdg-dbus-proxy(1)`: https://man.archlinux.org/man/xdg-dbus-proxy.1
+- `busctl(1)`: https://man.archlinux.org/man/busctl.1
+- libnotify (`notify-send`): https://gitlab.gnome.org/GNOME/libnotify
+- KDE, Wayland Porting Notes: https://community.kde.org/Wayland/Porting_Notes
+- `layer-shell-qt`: https://invent.kde.org/plasma/layer-shell-qt
+- Quickshell: https://quickshell.org/
+
+**systemd**
+- Arch Wiki, systemd/User: https://wiki.archlinux.org/title/Systemd/User
+- Desktop Environments and systemd: https://systemd.io/DESKTOP_ENVIRONMENTS/
+- `systemd.service(5)`: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
+- `systemd.exec(5)` (pengerasan): https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
+- `systemd-xdg-autostart-generator(8)`: https://www.freedesktop.org/software/systemd/man/latest/systemd-xdg-autostart-generator.html
+
+**Alat**
+- desktop-file-utils: https://www.freedesktop.org/wiki/Software/desktop-file-utils/
+
+Spesifikasi Desktop Entry (penamaan, kunci, `Exec`), XDG Base Directory, dan dokumentasi Qt (`QStandardPaths`, tray, catatan Wayland) yang saya kutip sudah saya buka dan periksa. Halaman Arch Wiki sempat menolak akses otomatis saya, jadi rujukan yang melaluinya saya periksa lewat salinan hasil pencarian. Tautan spesifikasi lain dan manual saya tuliskan dari struktur situs resminya yang stabil. Beri tahu saya bila ada yang tak terbuka.
+
+## G. Tips dan praktik terbaik
+
+1. **Satu ID reverse-DNS untuk semuanya**: berkas `.desktop`, ikon, `setDesktopFileName`, nama D-Bus, unit, dan (nanti) ID Flatpak.
+2. **Selalu validasi** `.desktop` dengan `desktop-file-validate` dan uji dengan `gio launch`.
+3. **Pisahkan data lima ember XDG**, dan tulis konfigurasi secara atomik dengan `QSaveFile`.
+4. **Jangan mengandalkan integrasi opsional** (tray, notifikasi, portal). Deteksi dan sediakan cadangan.
+5. **Perlakukan `%u`/`%U` dan URL skema khusus sebagai masukan tak tepercaya** (13.1.2).
+6. **Jangan menyimpan atau memulihkan posisi jendela di Wayland.** Simpan ukuran.
+7. **Pakai portal untuk akses yang memerlukan izin pengguna**, dan uji pada sesi Wayland maupun X11.
+8. **Layanan latar sebagai unit pengguna** dengan `Restart=`, pengerasan, dan log di journal.
+9. **Uji di sesi bersih** (pengguna baru atau kontainer) agar tak bergantung pada berkas yang kebetulan ada di home Anda.
+10. **Catat keputusan integrasi** di ADR (13.4): mengapa portal, mengapa unit pengguna, dan sebagainya.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Menulis berkas ke `$HOME` langsung (`~/.hello`) | Home berantakan, sulit dicadangkan | Direktori XDG lewat `QStandardPaths` |
+| Mengandalkan fitur X11 (posisi mutlak) di Wayland | Jendela selalu di tengah, posisi tak tersimpan | Simpan ukuran, ikuti kompositor, layer-shell untuk komponen shell |
+| `setDesktopFileName` tak cocok dengan nama berkas | Ikon generik, jendela tak terkelompok di dock | Samakan persis (tanpa `.desktop`) |
+| `Exec=hello` tanpa path dan `PATH` peluncur tak berisi `~/.local/bin` | Entri ada tetapi tak mau jalan | Path absolut (`CMAKE_INSTALL_FULL_BINDIR`) atau pasang ke `/usr/bin` lewat paket |
+| `Exec` berisi `%i` pada aplikasi Qt di Wayland | Aplikasi tak mau mulai | Hapus `%i` atau pakai `-qwindowicon` |
+| Lupa `update-desktop-database` setelah menambah `MimeType` | `xdg-open` tak menemukan aplikasi | Jalankan setelah memasang |
+| Tray sebagai satu-satunya jalan ke jendela | Di GNOME polos aplikasi "hilang" | Cek `available`, sembunyikan hanya bila tray ada |
+| `Qt.labs.platform` dengan `QGuiApplication` | Cadangan Widgets tak berfungsi | Gunakan `QApplication` dan tautkan `Qt6::Widgets` |
+| Isi notifikasi dari sumber luar tanpa escape | Penipuan lewat markup | `toHtmlEscaped()`, batasi panjang |
+| Meneruskan soket bus sesi mentah ke sandbox | Pelarian dari sandbox | `xdg-dbus-proxy --filter` |
+| Unit GUI berjalan tanpa `WAYLAND_DISPLAY` | Galat "could not connect to display" | Impor environment sesi, `ConditionEnvironment=` |
+| `After=network-online.target` di unit pengguna | Peringatan atau tak berfungsi | Manajer pengguna tak punya target sistem itu |
+| Mengaktifkan linger untuk aplikasi GUI | Aplikasi berjalan tanpa sesi grafis | Linger hanya untuk layanan non-GUI |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): pasang `hello.desktop` di `~/.local/share/applications` dan pastikan aplikasi muncul di peluncur Anda.**
+
+1. Bangun lab (bagian C) dan pastikan `./build/hello` berjalan.
+2. Tulis versi **minimal kurikulum** dengan path absolut (supaya pasti ketemu):
+   ```bash
+   cat > ~/.local/share/applications/hello.desktop <<EOF
+   [Desktop Entry]
+   Type=Application
+   Name=Hello Qt
+   Exec=$PWD/build/hello
+   Icon=applications-utilities
+   Categories=Utility;
+   EOF
+   desktop-file-validate ~/.local/share/applications/hello.desktop
+   gio launch ~/.local/share/applications/hello.desktop
+   ```
+3. Buka peluncur Anda (mis. `rofi -show drun`, `fuzzel`, `wofi --show drun`, KRunner, atau menu GNOME) dan cari "Hello Qt". Bila tak muncul, jalankan `update-desktop-database ~/.local/share/applications` dan cek `desktop-file-validate`.
+4. **Perbaiki ke versi reverse-DNS:** hapus `hello.desktop`, pasang versi lab (`cmake --install build`), jalankan validasi dan `gio launch` lagi. Bandingkan ikon dan pengelompokan jendela. Periksa `app_id` lewat alat kompositor Anda.
+5. **Bonus 1:** jalankan lab dan tulis pada catatan lima jalur XDG yang dicetak. Ubah `XDG_CONFIG_HOME` sementara (`XDG_CONFIG_HOME=/tmp/x ./build/hello`) dan lihat pergeserannya.
+6. **Bonus 2:** kirim notifikasi lewat `notify-send` dan `busctl` (13.2.3), dan amati dengan `busctl --user monitor`.
+7. **Bonus 3:** tambahkan handler `x-scheme-handler/hello` (13.2.2) dan uji `xdg-open 'hello://halaman'`.
+8. **Bonus 4:** pasang unit `hello-sync.service` (13.2.5) dengan skrip sederhana dan baca log lewat `journalctl --user -u hello-sync -f`.
+9. **Bonus 5:** jalankan lab dengan `QT_QPA_PLATFORM=xcb` dan `wayland`, lalu bandingkan teks "platform: ..." dan perilaku posisi jendela.
+
+**Cek pemahaman: apa fungsi portal bagi aplikasi yang disandbox?**
+
+Portal adalah **perantara** antara aplikasi tersandbox dan sumber daya di luarnya (berkas, URL, notifikasi, tangkapan layar, pengaturan desktop). Aplikasi tak mengakses sumber daya itu sendiri. Ia mengirim permintaan lewat D-Bus, proses portal yang berjalan **di luar sandbox** menampilkan dialog kepada pengguna, dan hanya hasil yang **dipilih pengguna** (misalnya satu berkas) yang diserahkan kembali. Dengan begitu:
+1. Izin berasal dari **niat pengguna**, bukan dari aplikasi yang minta akses seluruh `$HOME`.
+2. Sandbox tetap ketat, sehingga bila aplikasi disusupi, kerusakannya terbatas pada yang sudah dipilih.
+3. Pengalaman konsisten: dialog memakai gaya desktop pengguna, apa pun toolkit aplikasinya.
+
+---
+
+Modul 13.2 selesai. Berikutnya **Modul 13.3 — Packaging dan Deployment** (aturan `install` CMake, `PKGBUILD` dan `makepkg`, skrip deploy Qt, AppImage, Flatpak, build rilis dan pengujian paket).
+
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
 > - **[⬅️ Sebelumnya][sebelumnya]**
