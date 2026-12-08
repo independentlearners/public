@@ -2686,6 +2686,1035 @@ Lingkungan bersih (chroot, kontainer, VM) hanya berisi yang Anda **deklarasikan*
 
 ---
 
+Dua koreksi untuk Modul 13.3 sebelum lanjut:
+- **Tautan chroot:** tautan "Building in a clean chroot" di referensi saya tulis dengan judul lama (`DeveloperWiki:Building_in_a_clean_chroot`). Bentuk yang saya temukan di hasil pencarian adalah https://wiki.archlinux.org/title/Building_in_a_clean_chroot.
+- **Opsi `--no-net`:** di `check()` pada `PKGBUILD` saya memakai `appstreamcli validate --no-net`. Pastikan opsi itu ada di versi Anda dengan `appstreamcli validate --help`. Bila tidak ada, hapus saja opsinya.
+
+Ini **modul terakhir Fase 13**: **Modul 13.4 — Rekayasa Perangkat Lunak**. Urutannya sama: audit singkat, materi, lalu konfirmasi.
+
+---
+
+# Audit singkat sebelum materi
+
+Pencocokkan teks kurikulum Modul 13.4 dengan spesifikasi Semantic Versioning 2.0.0, dokumentasi `QLoggingCategory` dan `<QtLogging>` (Qt 6.12), praktik ADR, Conventional Commits, Keep a Changelog, dan panduan keamanan CI.
+
+| # | Temuan | Status | Tindakan |
+|---|---|---|---|
+| 1 | Urutan dan prasyarat | Modul penutup Fase 13. Ia memakai CI dan DoD (12.4), logging (12.1.3), rantai pasok (13.1.7), serta versi dan rilis paket (13.3). | Tidak ada perubahan |
+| 2 | **Contoh logging kurikulum** | `Q_LOGGING_CATEGORY(lcBackend, "app.backend")` valid, tetapi catatannya menyesatkan. Secara bawaan **semua tingkat pesan aktif**, termasuk debug. Jadi `QT_LOGGING_RULES='app.backend.debug=true'` tidak mengubah apa pun. Agar debug "opt-in", deklarasikan dengan argumen ketiga `QtInfoMsg`, atau pasang aturan `*.debug=false` lebih dulu. | **Dikoreksi** di 13.4.3, plus `Q_DECLARE_LOGGING_CATEGORY` untuk banyak berkas dan `Q_STATIC_LOGGING_CATEGORY` (Qt 6.9) |
+| 3 | Versi semantik | Benar. Belum ada: apa itu "API publik" untuk aplikasi (bukan pustaka), awalan `v` pada tag, kendala format (CMake hanya angka, `pkgver` Arch tanpa tanda hubung), dan satu sumber versi. | **TAMBAHAN** |
+| 4 | Alur git dan commit | Pro Git sebagai rujukan sudah tepat. Belum ada Conventional Commits, commit atomik, `--autosquash`, `git bisect` memakai tes Fase 12, tanda tangan, `--force-with-lease`, dan hook `commit-msg`. | **TAMBAHAN** |
+| 5 | ADR (konteks, keputusan, konsekuensi) | Benar. Format ADR klasik juga memuat **status** (Diusulkan, Diterima, Usang, Digantikan) dan **penomoran**. ADR yang diterima tidak diubah isinya, melainkan digantikan ADR baru. | Dilengkapi |
+| 6 | CI sederhana | Hanya judul. Perlu skrip tunggal yang sama lokal dan di CI (12.4.3) dan keamanan pipeline: sematan SHA, izin token minimal, bahaya `pull_request_target`. | **TAMBAHAN** |
+| 7 | Rilis dan changelog | Hanya judul. Perlu Keep a Changelog, skrip rilis yang memeriksa konsistensi, `git-cliff`, dan kaitan ke 13.3. | **TAMBAHAN** |
+| 8 | Kebijakan dependensi | Hanya judul. Perlu kriteria, kebijakan versi Qt, lisensi (REUSE), SBOM, dan siklus pembaruan. | **TAMBAHAN** |
+| 9 | Berkas tata kelola proyek | Tidak ada di kurikulum: `SECURITY.md`, `CONTRIBUTING.md`. | **TAMBAHAN** di 13.4.4 |
+
+---
+
+# Modul 13.4 — Rekayasa Perangkat Lunak
+
+```
+ 13.1 Keamanan [selesai] ─▶ 13.2 Integrasi [selesai] ─▶ 13.3 Packaging [selesai] ─▶ ► 13.4 Rekayasa PL ◄
+                                                             (merawat proyek agar tetap sehat dari waktu ke waktu)
+```
+
+## Daftar isi modul ini (`[+]` = tambahan di luar kurikulum)
+
+- **A.** Deskripsi dan peran · **B.** Konsep dan filosofi · **C.** Persiapan lab
+- **13.4.1** Versi semantik `[+ API publik aplikasi, satu sumber versi, tag, jebakan format, deprecation]`
+- **13.4.2** Alur git dan commit yang bersih `[+ Conventional Commits, hook commit-msg, autosquash, bisect, tanda tangan]`
+- **13.4.3** Logging terkategori `[+ koreksi tingkat bawaan, kebijakan tingkat, handler ke berkas, aturan isi log]`
+- **13.4.4** Dokumentasi dan ADR `[+ set dokumen minimum, SECURITY.md, CONTRIBUTING.md, Diátaxis]`
+- **13.4.5** CI sederhana `[+ skrip tunggal, GitHub Actions dan GitLab CI, pengerasan pipeline]`
+- **13.4.6** Proses rilis dan changelog `[+ Keep a Changelog, skrip rilis, git-cliff, hotfix]`
+- **13.4.7** Kebijakan dependensi `[+ kriteria, REUSE, SBOM, kebijakan versi Qt]`
+- **D.** Terminologi · **E.** Hubungan modul · **F.** Referensi · **G.** Tips · **H.** Kesalahan umum · **I.** Latihan dan cek pemahaman
+
+---
+
+## A. Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan praktik yang menjaga proyek tetap sehat selama bertahun-tahun: **versi**, **riwayat git**, **logging**, **dokumentasi dan catatan keputusan**, **CI**, **rilis**, dan **kebijakan dependensi**.
+
+Fase 12 membuat kode berkualitas, 13.1 membuatnya aman, 13.2 membuatnya terintegrasi, dan 13.3 membuatnya terpasang. Tanpa kebiasaan perawatan di modul ini, semuanya membusuk pelan-pelan: versi tak jelas, riwayat tak terbaca, log berisik, keputusan terlupakan, rilis menegangkan, dan dependensi menua.
+
+## B. Konsep kunci dan filosofi
+
+**1. Perawatan rutin mengalahkan perbaikan heroik.** Perubahan kecil, sering, dan dapat dibalik lebih aman daripada perubahan besar yang jarang.
+
+**2. Satu sumber kebenaran per hal.** Versi di CMake, changelog dari riwayat commit, aturan di CI, keputusan di ADR, dokumentasi di repositori. Salinan ganda pasti saling bertentangan.
+
+**3. Tulis untuk manusia masa depan**, termasuk Anda enam bulan lagi. Pesan commit, ADR, changelog, dan log adalah surat untuk pembaca yang tak ada di ruangan saat Anda menulisnya.
+
+**4. Otomatiskan hal yang membosankan**, sisakan penilaian manusia untuk hal yang bermakna (12.4.6).
+
+**5. Ketertelusuran.** Setiap perubahan, rilis, dan keputusan meninggalkan jejak yang dapat diaudit: commit, tag bertanda tangan, ADR, entri changelog.
+
+**6. Rantai kerja adalah permukaan serangan** (kaitan 13.1.7). CI, dependensi, dan proses rilis berjalan dengan hak tinggi dan harus dikeraskan sama seriusnya dengan kodenya.
+
+```
+ ide ─▶ cabang pendek ─▶ commit atomik ─▶ PR + CI (gerbang 12.2/12.4) ─▶ review (DoD 12.4.6)
+                                                                              │
+ pemantauan ◄─ rilis ◄─ paket (13.3) ◄─ tag bertanda tangan + changelog ◄─ merge
+ (log, arch-audit)
+```
+
+**Untuk pembaca non-IT:** merawat proyek seperti merawat taman. Tidak ada satu hari "membuat taman selesai". Ada jadwal: menyiram (CI), mencatat apa yang ditanam dan kapan (changelog, ADR), memangkas gulma (dependensi), dan memasang papan nama yang benar (versi).
+
+## C. Persiapan lab
+
+Kita melanjutkan `hello-qt` dari 13.3:
+
+```
+hello-qt/
+├── CMakeLists.txt         (versi tunggal, define, tes)
+├── main.cpp               (--version, logging)
+├── logging.h  logging.cpp (13.4.3)
+├── CHANGELOG.md  CONTRIBUTING.md  SECURITY.md   (13.4.4, 13.4.6)
+├── docs/adr/0001-rahasia-disimpan-di-keyring.md (13.4.4)
+├── tools/ci.sh  tools/release.sh                (13.4.5, 13.4.6)
+└── .githooks/commit-msg                         (13.4.2)
+```
+
+**`logging.h`:**
+
+```cpp
+#pragma once
+#include <QLoggingCategory>
+
+Q_DECLARE_LOGGING_CATEGORY(lcApp)
+Q_DECLARE_LOGGING_CATEGORY(lcBackend)
+```
+
+**`logging.cpp`:**
+
+```cpp
+#include "logging.h"
+
+Q_LOGGING_CATEGORY(lcApp,     "app",         QtInfoMsg)
+Q_LOGGING_CATEGORY(lcBackend, "app.backend", QtInfoMsg)
+```
+
+**`main.cpp`** (gantikan isi dari 13.2):
+
+```cpp
+#include <QCommandLineParser>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+
+#include "logging.h"
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setOrganizationName(QStringLiteral("example"));
+    QGuiApplication::setApplicationName(QStringLiteral("hello-qt"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(APP_VERSION));
+    QGuiApplication::setDesktopFileName(QStringLiteral("org.example.HelloQt"));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Aplikasi contoh Qt Quick"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.process(app);
+
+    qCInfo(lcApp).noquote() << "hello-qt" << APP_VERSION << "build" << APP_BUILD_ID;
+    qCDebug(lcBackend) << "detail backend (hanya terlihat bila kategori dinyalakan)";
+
+    QQmlApplicationEngine engine;
+    engine.loadFromModule("HelloQt", "Main");
+    return app.exec();
+}
+```
+
+**`CMakeLists.txt`** (bagian yang berubah):
+
+```cmake
+project(HelloQt VERSION 0.1.0 LANGUAGES CXX)       # SATU sumber kebenaran versi
+# ... find_package, qt_standard_project_setup seperti sebelumnya ...
+
+find_package(Git QUIET)
+set(APP_GIT_DESCRIBE "")
+if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        OUTPUT_VARIABLE APP_GIT_DESCRIBE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif()
+
+qt_add_executable(hello main.cpp logging.cpp)
+target_compile_definitions(hello PRIVATE
+    APP_VERSION="${PROJECT_VERSION}"
+    APP_BUILD_ID="${APP_GIT_DESCRIBE}")
+
+# --- tes (dipakai oleh CI dan check() di PKGBUILD) ---
+enable_testing()
+add_test(NAME desktop-valid
+    COMMAND desktop-file-validate ${CMAKE_BINARY_DIR}/org.example.HelloQt.desktop)
+add_test(NAME metainfo-valid
+    COMMAND appstreamcli validate --no-net ${CMAKE_SOURCE_DIR}/data/org.example.HelloQt.metainfo.xml)
+add_test(NAME version COMMAND hello --version)
+set_tests_properties(version PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    PASS_REGULAR_EXPRESSION "${PROJECT_VERSION}")
+```
+
+**Bedah kata per kata:**
+- `target_compile_definitions(... APP_VERSION="${PROJECT_VERSION}")` menyuntikkan versi dari CMake ke kode C++ sebagai literal string, sehingga versi hanya ditulis **satu kali**.
+- `execute_process(... git describe ...)` mengisi `APP_GIT_DESCRIBE` saat **konfigurasi**. Ia basi sampai konfigurasi ulang. `ERROR_QUIET` membuatnya kosong (tanpa galat) bila bukan repositori git, misalnya saat dibangun dari tarball seperti di `PKGBUILD` 13.3. Versi tetap dari `PROJECT_VERSION`.
+- Tes `version` menjalankan `hello --version`. `QCommandLineParser::process()` menangani `--version` dengan mencetak dan keluar sebelum jendela dibuat, jadi aman dijalankan tanpa layar. `PASS_REGULAR_EXPRESSION` mengharuskan keluaran memuat versi dari CMake. Ini **memverifikasi bahwa sumber versi tunggal benar-benar sampai ke biner**.
+- Dua tes lain memindahkan validasi metadata dari `check()` (13.3.2) ke CTest. Di `PKGBUILD`, `check()` cukup memanggil `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure`.
+
+---
+
+## 13.4.1 Versi semantik
+
+> *Nomor versi adalah janji kecil kepada pengguna.*
+
+**Konsep.** Semantic Versioning 2.0.0 memberi arti pada nomor `MAJOR.MINOR.PATCH`:
+
+| Naik | Bila | Contoh |
+|---|---|---|
+| **PATCH** | Perbaikan bug yang kompatibel mundur | `0.1.0 → 0.1.1` |
+| **MINOR** | Fungsi baru yang kompatibel mundur, atau API ditandai usang | `0.1.1 → 0.2.0` |
+| **MAJOR** | Perubahan yang **tidak** kompatibel | `0.2.0 → 1.0.0` |
+
+Aturan penting dari spesifikasi:
+- Versi bentuknya `X.Y.Z` dengan angka non-negatif tanpa nol di depan.
+- `0.y.z` adalah fase pengembangan awal: apa pun boleh berubah kapan saja. `1.0.0` menetapkan API publik.
+- **Pra-rilis** diberi tanda hubung (`1.0.0-rc.1`) dan **lebih rendah** prioritasnya dari versi normalnya. **Metadata build** diberi `+` (`1.0.0+sha.abc`) dan diabaikan dalam perbandingan.
+- Begitu sebuah versi dirilis, isinya **tidak boleh diubah**. Perbaikan berarti versi baru.
+- Menandai fungsi sebagai usang menaikkan MINOR, dan penghapusannya menunggu MAJOR.
+- `v1.2.3` bukan versi semantik. `v` hanyalah awalan nama *tag*.
+
+**Apa "API publik" sebuah aplikasi?** SemVer dirancang untuk perangkat lunak yang punya API. Untuk aplikasi, tentukan eksplisit apa yang Anda janjikan stabil:
+
+| Janji | Contoh di `hello-qt` | Perubahan tak kompatibel |
+|---|---|---|
+| Format berkas konfigurasi dan data | `~/.config/example/hello-qt.conf` | Kunci diganti nama tanpa migrasi |
+| Opsi baris perintah | `--version`, `--help` | Opsi dihapus atau berubah arti |
+| Antarmuka D-Bus dan nama layanan | `org.example.HelloQt` | Metode dihapus |
+| Skema URL dan tipe MIME yang ditangani | `hello://...` | Format URL berubah |
+| Modul QML untuk pihak lain (bila ada) | `import HelloQt 1.0` | Tipe atau properti dihapus |
+
+Perilaku antarmuka murni (tata letak, warna) biasanya tidak dihitung "API". Putuskan dan tuliskan di dokumentasi. Bila aplikasi Anda tak punya API untuk pihak lain, **CalVer** (mis. `2026.12`) atau nomor berurutan juga sah. SemVer paling berguna untuk pustaka dan modul.
+
+**Satu versi, banyak ejaan (jebakan nyata):**
+
+| Tempat | Aturan | Contoh pra-rilis |
+|---|---|---|
+| SemVer / tag git | Boleh tanda hubung | `0.2.0-rc.1`, tag `v0.2.0-rc.1` |
+| `project(VERSION)` CMake | Hanya angka (`major.minor.patch[.tweak]`) | `0.2.0` + variabel terpisah untuk akhiran `-rc.1` |
+| `pkgver` di PKGBUILD | **Tidak boleh** mengandung tanda hubung | `0.2.0rc1` atau `0.2.0.rc1` |
+
+**Menurunkan versi dari tag git untuk paket VCS (pola standar Arch):**
+
+```bash
+pkgver() {
+  cd "$pkgname"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+```
+
+Fungsi ini mengubah `v0.1.0-3-gabc1234` menjadi `0.1.0.r3.gabc1234`. Dipakai hanya untuk paket `-git`. Paket rilis memakai `pkgver` tetap.
+
+**Perintah dasar:**
+
+```bash
+git tag -s v0.1.0 -m "Hello Qt 0.1.0"
+git describe --tags --always --dirty       # v0.1.0   atau   v0.1.0-3-gabc1234[-dirty]
+./build/hello --version                    # hello-qt 0.1.0
+```
+
+**Bedah:** `git tag -s` membuat tag bertanda tangan (13.1 dan 13.3.6). `git describe` mencetak tag terdekat, jumlah commit sesudahnya, dan hash. Akhiran `-dirty` berarti ada perubahan yang belum di-commit.
+
+**Kebijakan deprecation** (selaras 12.2.1): tandai API usang (`@Deprecated { reason: "..." }` di QML), catat di bagian `Deprecated` changelog pada rilis MINOR, dan hapus hanya di rilis MAJOR berikutnya.
+
+**Pilihan skema:**
+
+| Skema | Cocok untuk | Catatan |
+|---|---|---|
+| SemVer | Pustaka, modul QML, aplikasi dengan API/format publik | Menuntut disiplin soal "apa yang kompatibel" |
+| CalVer (`2026.12`) | Aplikasi yang dirilis berkala tanpa API publik | Tak menyampaikan kompatibilitas |
+| Nomor berurutan | Layanan internal | Paling sederhana |
+
+---
+
+## 13.4.2 Alur git dan commit yang bersih
+
+> *Riwayat yang bersih adalah surat untuk dirimu di masa depan.*
+
+**Konsep.** Riwayat git adalah dokumentasi paling jujur proyek Anda: mengapa setiap baris ada. Riwayat yang bersih membuat `git blame`, `git bisect`, review, dan changelog bekerja.
+
+**Alur kerja cabang:**
+
+| Alur | Ciri | Cocok untuk |
+|---|---|---|
+| Trunk-based | Cabang berumur jam hingga hari, digabung cepat ke `main` | Tim kecil dengan CI kuat |
+| Alur PR (GitHub flow) | Cabang fitur → PR → review → merge ke `main`, tag untuk rilis | Kebanyakan aplikasi |
+| git-flow | `develop`, `release/*`, `hotfix/*` berumur panjang | Beberapa versi didukung bersamaan |
+| Patch via surel | `git format-patch` + `git send-email` | Proyek bergaya milis |
+
+**Commit atomik.** Satu commit = satu perubahan logis yang membangun dan lolos tes. Pakai `git add -p` untuk memilih potongan perubahan.
+
+**Pesan commit.** Baris pertama ringkas (≤ 72 karakter, bentuk perintah), baris kosong, lalu isi yang menjelaskan **mengapa** (bukan apa, karena diff sudah menunjukkannya).
+
+**Conventional Commits 1.0.0.** Format `tipe(cakupan): deskripsi`. Spesifikasi memetakan `fix` ke PATCH dan `feat` ke MINOR di SemVer, sedangkan perubahan tak kompatibel (footer `BREAKING CHANGE:` atau tanda `!` setelah tipe) memetakan ke MAJOR. Tipe lain seperti `docs`, `chore`, dan `refactor` diperbolehkan tanpa efek implisit pada versi.
+
+```
+feat(notif): kirim notifikasi lewat D-Bus
+
+Isi notifikasi di-escape dan dipotong agar markup dari sumber luar
+tidak dapat dipakai menipu (lihat docs/THREAT-MODEL.md, ancaman #1).
+
+fix(loader)!: tolak kunci halaman di luar daftar putih
+
+BREAKING CHANGE: GerbangMuat.buka() tidak lagi menerima URL, hanya kunci.
+```
+
+**Menegakkan format dengan hook `commit-msg`** (`.githooks/commit-msg`, aktifkan dengan `git config core.hooksPath .githooks` seperti 12.2.6):
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+pesan="$(head -n1 "$1")"
+
+# biarkan pesan buatan git sendiri (merge, revert, fixup, squash)
+[[ "$pesan" =~ ^(Merge|Revert|fixup!|squash!|amend!) ]] && exit 0
+
+re='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)(\([a-z0-9._-]+\))?!?: .{1,72}$'
+if ! [[ "$pesan" =~ $re ]]; then
+    {
+        echo "Pesan commit tidak mengikuti Conventional Commits:"
+        echo "  $pesan"
+        echo "Contoh: feat(notif): kirim notifikasi lewat D-Bus"
+    } >&2
+    exit 1
+fi
+```
+
+**Bedah:**
+- Git memberi hook `commit-msg` satu argumen: path berkas pesan (`$1`). `head -n1` mengambil baris pertama.
+- Baris `[[ ... ]] && exit 0` meloloskan pesan buatan git, termasuk `fixup!` dari `git commit --fixup`.
+- `re` adalah regex: tipe, cakupan opsional dalam kurung, `!` opsional, titik dua, spasi, lalu 1 hingga 72 karakter.
+- Hook ini membantu disiplin lokal, tetapi bukan penjaga mutlak (bisa dilewati dengan `--no-verify`). Penegakan sungguhan ada di CI (13.4.5).
+
+**Perkakas sehari-hari:**
+
+```bash
+git add -p                                      # pilih potongan perubahan untuk commit
+git commit --fixup <hash>                       # koreksi untuk commit yang lebih lama
+git rebase -i --autosquash origin/main          # lipat fixup! ke commit asalnya
+git log --oneline --graph --decorate -20        # lihat bentuk riwayat
+git bisect start && git bisect bad && git bisect good v0.1.0
+git bisect run sh -c 'cmake --build build >/dev/null 2>&1 || exit 125; ctest --test-dir build >/dev/null'
+git bisect reset
+git push --force-with-lease                     # setelah rebase, pada cabang PRIBADI
+```
+
+**Bedah:**
+- `git commit --fixup` + `rebase --autosquash` memungkinkan memperbaiki commit lama tanpa membuat commit "perbaiki typo" yang mengotori riwayat.
+- `git bisect run` mencari commit penyebab bug secara otomatis dengan **tes Fase 12** sebagai hakim. Kode keluar `125` berarti "commit ini tak bisa dibangun, lewati".
+- `--force-with-lease` menolak dorongan paksa bila cabang jauh berubah sejak terakhir Anda ambil, lebih aman daripada `--force`. Jangan menulis ulang riwayat cabang bersama atau yang sudah dirilis.
+
+**Konfigurasi yang membantu:**
+
+```bash
+git config --global pull.ff only             # pull tak membuat commit merge tak sengaja
+git config --global rebase.autoSquash true
+```
+
+**Tanda tangan dan privasi.**
+- Tanda tangan: `git config --local commit.gpgsign true` dan `tag.gpgsign true`. Git juga mendukung tanda tangan SSH (`gpg.format ssh` dan `user.signingkey`). Verifikasi dengan `git log --show-signature` dan `git verify-tag`.
+- Metadata commit (nama, surel, zona waktu) bersifat permanen dan publik. Bila privasi penting, gunakan identitas khusus proyek di konfigurasi **lokal** repositori.
+- Jangan commit rahasia (13.1.5). Alat seperti `gitleaks` dapat memindai riwayat (periksa `pacman -Si gitleaks`).
+
+**Pilihan lain:**
+
+| Opsi | Tujuan |
+|---|---|
+| Squash saat merge | Satu commit per PR, riwayat `main` ringkas |
+| Rebase saat merge | Riwayat linear tanpa commit merge |
+| Commit merge (`--no-ff`) | Mempertahankan bentuk cabang |
+| `git revert` | Membatalkan commit yang sudah dipublikasikan (tanpa menulis ulang riwayat) |
+
+---
+
+## 13.4.3 Logging terkategori
+
+> *Log yang baik bercerita saat dibutuhkan dan diam saat tidak.*
+
+**Konsep.** `qDebug()` memakai satu kategori bawaan untuk semua kode, sehingga tak bisa disaring per area. **Logging terkategori** memberi setiap area nama dan tingkat, yang dapat dinyalakan atau dimatikan saat runtime tanpa kompilasi ulang (aturan di 12.1.3). Dokumentasi menegaskan bahwa kategori logging tidak terpengaruh konfigurasi build C++ (debug atau release), dan bahwa argumen pesan tidak dievaluasi bila tingkat pesannya dinonaktifkan, sehingga biayanya sangat kecil saat mati.
+
+**Koreksi contoh kurikulum.** Contoh asli:
+
+```cpp
+Q_LOGGING_CATEGORY(lcBackend, "app.backend")      // semua tingkat AKTIF secara bawaan
+```
+
+Secara bawaan semua tingkat pesan aktif. Karena itu aturan `app.backend.debug=true` tidak berarti apa-apa di sini. Perbaikannya, nyatakan tingkat bawaan sebagai argumen ketiga (seperti di lab):
+
+```cpp
+Q_LOGGING_CATEGORY(lcBackend, "app.backend", QtInfoMsg)   // debug MATI sampai dinyalakan
+```
+
+**Cara mendeklarasikan:**
+
+| Makro | Untuk |
+|---|---|
+| `Q_DECLARE_LOGGING_CATEGORY(lc)` (header) + `Q_LOGGING_CATEGORY(lc, "nama", [tingkat])` (satu `.cpp`) | Kategori yang dipakai di banyak berkas |
+| `Q_STATIC_LOGGING_CATEGORY(lc, "nama")` (Qt 6.9+) | Kategori lokal untuk satu berkas |
+| `Q_DECLARE_EXPORTED_LOGGING_CATEGORY` (Qt 6.5+) | Melintasi batas pustaka |
+
+**Aturan penamaan:** huruf, angka, dan titik untuk hierarki (`app.backend.sync`). Awalan `qt` dicadangkan untuk Qt. Hindari nama tingkat (`debug`, `info`, ...) sebagai nama kategori.
+
+**Memakai dan menyalakan** (lab):
+
+```bash
+./build/hello                                              # hanya info ke atas
+QT_LOGGING_RULES='app.backend.debug=true' ./build/hello    # + debug backend
+QT_LOGGING_RULES='app*.debug=true' ./build/hello           # semua debug yang berawalan "app"
+QT_LOGGING_RULES='*.debug=false' ./build/hello             # pastikan semua debug mati
+```
+
+Keluarannya kurang lebih `app: hello-qt 0.1.0 build v0.1.0-...` (kategori selain bawaan dicetak di awal baris) dan `app.backend: detail backend ...` hanya pada baris kedua. Dari QML, pakai `LoggingCategory` (12.1.1) dengan aturan yang sama.
+
+**Kebijakan tingkat:**
+
+| Tingkat | Makro | Kapan | Bawaan |
+|---|---|---|---|
+| debug | `qCDebug` | Detail diagnostik pengembang | Mati (lewat `QtInfoMsg`) |
+| info | `qCInfo` | Tonggak penting: mulai, konfigurasi dimuat, layanan siap | Aktif |
+| warning | `qCWarning` | Anomali yang bisa dipulihkan | Aktif |
+| critical | `qCCritical` | Operasi gagal | Aktif |
+| fatal | `qCFatal` (Qt 6.5+) | Tak bisa melanjutkan, program dihentikan | Aktif |
+
+**Aturan isi log** (kaitan 13.1):
+- **Jangan mencatat rahasia atau data pribadi.** Catat ID, bukan isi. Token, kata sandi, dan isi pesan pengguna tak boleh masuk log (13.1.5).
+- **Jangan menggaungkan masukan mentah.** Karakter kontrol bisa memalsukan baris log (12.1.3). Potong dan saring (13.1.2).
+- **Pesan terstruktur:** `kunci=nilai` memudahkan `grep` dan `journalctl`. Contoh: `qCWarning(lcSync) << "sinkron gagal" << "kode=" << kode;`.
+- **Jaga jalur panas:** saat tingkat mati biayanya kecil, tetapi bila Anda menyiapkan data mahal untuk log, bungkus dengan `if (lcBackend().isDebugEnabled())`.
+- **Jangan mengandalkan efek samping** di argumen log, karena argumen tidak dievaluasi bila tingkatnya mati.
+
+**Ke mana log pergi.** Secara bawaan ke `stderr`. `QT_MESSAGE_PATTERN` mengatur formatnya (12.1.3). Dokumentasi menyatakan bahwa pada pencatatan terstruktur seperti systemd, pesan dicatat apa adanya sehingga pola tak berlaku. Untuk layanan systemd (13.2.5), baca dengan:
+
+```bash
+journalctl --user -u hello-sync.service -f
+journalctl --user -u hello-sync.service -o json-pretty -n 5     # lihat bidang terstruktur
+```
+
+**Handler pesan sendiri** (misalnya mencatat juga ke berkas di `StateLocation`, 13.2.1):
+
+```cpp
+#include <QDir>
+#include <QFile>
+#include <QStandardPaths>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+
+static QtMessageHandler g_asli = nullptr;
+
+static void catatKeBerkas(QtMsgType tipe, const QMessageLogContext &konteks, const QString &pesan)
+{
+    static FILE *f = [] {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::StateLocation);
+        QDir().mkpath(dir);
+        const QByteArray jalur = QFile::encodeName(dir + QStringLiteral("/hello.log"));
+        const int fd = ::open(jalur.constData(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+        return fd >= 0 ? ::fdopen(fd, "a") : nullptr;
+    }();
+
+    if (f) {
+        const QString baris = qFormatLogMessage(tipe, konteks, pesan);
+        std::fprintf(f, "%s\n", qPrintable(baris));
+        std::fflush(f);
+    }
+    if (g_asli)
+        g_asli(tipe, konteks, pesan);        // tetap teruskan ke handler bawaan
+}
+
+// di main(), SETELAH setApplicationName() dan SEBELUM membuat engine:
+//     g_asli = qInstallMessageHandler(catatKeBerkas);
+```
+
+**Bedah:**
+- `qInstallMessageHandler` memasang handler dan mengembalikan yang sebelumnya, yang kita teruskan agar keluaran bawaan tetap ada.
+- Pesan dapat berasal dari banyak thread, sehingga handler harus reentrant dan sebaiknya dijaga minimal. Itulah sebabnya inisialisasi `static` (aman thread di C++11) dan tak ada keadaan bersama yang berubah.
+- `qFormatLogMessage` memakai `QT_MESSAGE_PATTERN` yang sama dengan keluaran bawaan.
+- `::open(..., 0600)` membuat berkas log dapat dibaca **hanya pemilik**. Berkas log sering memuat info sensitif. `fopen` biasa akan memakai izin mengikuti `umask`.
+- Berkas log tumbuh tanpa batas: pakai rotasi (`logrotate`) atau cukup andalkan journald untuk layanan. Log yang memenuhi disk adalah serangan penolakan layanan (13.1.1, STRIDE-D).
+
+**Pilihan lain:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| `qCDebug/qCInfo/...` + aturan | Hampir semua kasus | Standar Qt |
+| `qDebug()` | Eksperimen cepat | Satu kategori, tak bisa disaring per area |
+| Handler sendiri | Menulis ke berkas, atau menambah metadata | Reentrant, minimal, jaga izin berkas |
+| Pencatatan terstruktur ke journal (`sd_journal_send`) | Bidang kustom yang dapat dicari | Dependensi `libsystemd` |
+| Pustaka log pihak ketiga | Kebutuhan lanjut | Dependensi baru (13.4.7) |
+
+---
+
+## 13.4.4 Dokumentasi dan ADR
+
+> *Keputusan yang tak dicatat akan diperdebatkan ulang.*
+
+**Konsep.** Dokumentasi yang hidup di repositori (*docs-as-code*) diubah dalam PR yang sama dengan kodenya, sehingga ikut ditinjau dan tak basi sendirian. **ADR** (*Architecture Decision Record*) mencatat satu keputusan arsitektur beserta alasannya.
+
+**Set dokumen minimum:**
+
+| Berkas | Isi | Pembaca |
+|---|---|---|
+| `README.md` | Apa ini, cara memasang dan menjalankan, tautan ke dokumen lain | Semua orang |
+| `CONTRIBUTING.md` | Cara menyiapkan lingkungan, `tools/ci.sh`, format commit, DoD (12.4.6) | Kontributor |
+| `SECURITY.md` | Versi yang didukung, cara melaporkan kerentanan | Peneliti keamanan |
+| `CHANGELOG.md` | Perubahan per rilis (13.4.6) | Pengguna |
+| `LICENSE` | Lisensi | Semua |
+| `docs/THREAT-MODEL.md` | Model ancaman (13.1.1) | Pengembang, peninjau |
+| `docs/DEFINISI-SELESAI.md` | Definisi selesai (12.4.6) | Pengembang |
+| `docs/DEPENDENCIES.md` | Kebijakan dan daftar dependensi (13.4.7) | Pengembang |
+| `docs/adr/NNNN-*.md` | Catatan keputusan arsitektur | Pengembang masa depan |
+
+**Empat jenis dokumentasi (Diátaxis).** Pisahkan menurut kebutuhan pembaca: *tutorial* (belajar sambil melakukan), *panduan cara* (menyelesaikan tugas tertentu), *referensi* (fakta lengkap dan kering), dan *penjelasan* (latar dan alasan). Mencampurnya membuat dokumen membingungkan.
+
+**API dan kode.** Dokumentasikan tipe QML dan kelas C++ dekat kode (QDoc atau Doxygen), dan jaga contoh pada README tetap dijalankan di CI.
+
+**`SECURITY.md` (kerangka):**
+
+```markdown
+# Kebijakan Keamanan
+
+## Versi yang didukung
+| Versi        | Perbaikan keamanan |
+|--------------|--------------------|
+| 0.x (terbaru) | ya                |
+
+## Melaporkan kerentanan
+Kirim laporan **pribadi** ke security@example.org (kunci PGP: <sidik jari>).
+Jangan membuka isu publik. Kami menanggapi dalam 7 hari dan mengumumkan
+perbaikan beserta kredit penemu setelah rilis tersedia.
+```
+
+**ADR: apa dan kapan.** ADR ringan mencatat keputusan arsitektur dalam berkas bernomor dengan bagian status, konteks, keputusan, dan konsekuensi. Tulis ADR untuk keputusan yang **sulit dibatalkan** atau berdampak lintas bagian: pilihan kerangka, format data, batas keamanan, format paket, dependensi besar.
+
+```
+ Status:  Diusulkan ─▶ Diterima ─▶ (Usang)  atau  (Digantikan oleh ADR NNNN)
+```
+
+**Aturan:** nomor berurutan dan tak dipakai ulang (`0001-...`, `0002-...`). ADR yang sudah **Diterima** tidak diedit isinya. Bila keputusan berubah, tulis ADR baru yang menggantikan dan ubah status ADR lama menjadi "Digantikan oleh ADR NNNN". Dengan begitu riwayat alasan tetap utuh.
+
+**Templat** (`docs/adr/template.md`, gaya Nygard):
+
+```markdown
+# N. Judul keputusan (kalimat pendek)
+
+Tanggal: YYYY-MM-DD
+Status: Diusulkan | Diterima | Usang | Digantikan oleh ADR NNNN
+
+## Konteks
+Kekuatan yang bekerja: kebutuhan, kendala, ancaman, fakta teknis. Netral.
+
+## Keputusan
+"Kami akan ..." (kalimat aktif, spesifik).
+
+## Konsekuensi
+Hasil, baik dan buruk. Pekerjaan lanjutan. Kapan keputusan ini ditinjau ulang.
+```
+
+**Contoh jadi** (`docs/adr/0001-rahasia-disimpan-di-keyring.md`):
+
+```markdown
+# 1. Rahasia disimpan di Secret Service lewat QtKeychain
+
+Tanggal: 2026-12-08
+Status: Diterima
+
+## Konteks
+Aplikasi menyimpan token API pengguna. Menyimpannya di `QSettings` (berkas teks
+biasa) membocorkannya ke siapa pun yang dapat membaca home pengguna, cadangan,
+atau log. Model ancaman (docs/THREAT-MODEL.md, ancaman #2) menempatkan kebocoran
+token sebagai prioritas tinggi.
+
+## Keputusan
+Token disimpan di Secret Service (GNOME Keyring, KWallet, KeePassXC) memakai
+QtKeychain. Hanya kelas C++ `TokenStore` yang menyentuhnya; QML tidak pernah
+menerima nilai token. Bila Secret Service tidak tersedia, aplikasi menolak
+menyimpan dan menampilkan galat jelas (tanpa cadangan ke teks biasa).
+
+## Konsekuensi
++ Token dilindungi kontrol akses sistem dan tak muncul di berkas konfigurasi.
++ Satu titik kontrol untuk rotasi dan penghapusan.
+- Dependensi baru (`qtkeychain-qt6`) dan layanan Secret Service harus berjalan.
+- Pengguna tanpa Secret Service harus memasukkan token tiap sesi.
+Ditinjau ulang bila Qt menyediakan API keyring resmi atau model ancaman berubah.
+```
+
+**Alat bantu:** buat berkas ADR secara manual (cukup), atau pakai `adr-tools` (`adr init docs/adr`, `adr new "Judul"`). Alternatif format: **MADR** (*Markdown ADR*) yang menambahkan bagian opsi yang dipertimbangkan beserta pro dan kontranya.
+
+**Pilihan lain:**
+
+| Opsi | Cocok untuk | Catatan |
+|---|---|---|
+| ADR gaya Nygard (di atas) | Proyek kecil sampai menengah | Ringan, mudah dibiasakan |
+| MADR | Keputusan dengan banyak opsi | Lebih rinci |
+| Wiki | Konten yang sering berubah | Tak ikut tinjauan kode, mudah basi |
+| Komentar di kode | Alasan lokal | Tak cocok untuk keputusan lintas bagian |
+
+---
+
+## 13.4.5 CI sederhana
+
+> *Mesin yang tak lelah menjaga janji yang manusia lupa.*
+
+**Konsep.** CI menjalankan pemeriksaan yang sama pada **setiap** perubahan di lingkungan yang bersih. Prinsip dari Fase 12 berlaku: satu skrip yang sama dijalankan lokal, di hook, dan di CI, dan CI menjadi gerbang (12.4.6).
+
+**Skrip tunggal `tools/ci.sh`** untuk `hello-qt`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BUILD="${BUILD:-build-ci}"
+
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$BUILD"
+ctest --test-dir "$BUILD" --output-on-failure --no-tests=error \
+      --output-junit "$PWD/$BUILD/junit.xml"
+```
+
+Skrip ini menjalankan tiga tes dari bagian C: validasi `.desktop`, validasi metainfo, dan versi. Untuk proyek dengan modul QML dan tes Fase 12, tambahkan `tools/check.sh` (12.2.6) dan suite `qml_*` (12.4.1). Jalankan lokal di kontainer bersih seperti 12.4.3:
+
+```bash
+podman run --rm --network=none -v "$PWD":/src:Z -w /src qml-ci ./tools/ci.sh
+```
+
+**GitHub Actions** (`.github/workflows/ci.yml`), dengan pengerasan:
+
+```yaml
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:latest
+    steps:
+      - name: Pasang alat
+        run: >
+          pacman -Syu --noconfirm --needed git gcc cmake ninja
+          qt6-base qt6-declarative ttf-dejavu desktop-file-utils appstream
+      - uses: actions/checkout@<SHA-LENGKAP-40-KARAKTER>   # v4.x.x
+        with:
+          persist-credentials: false
+      - name: Bangun dan uji
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: ./tools/ci.sh
+      - uses: actions/upload-artifact@<SHA-LENGKAP-40-KARAKTER>   # v4.x.x
+        if: always()
+        with:
+          name: junit
+          path: build-ci/junit.xml
+```
+
+**GitLab CI** (`.gitlab-ci.yml`):
+
+```yaml
+image: archlinux:latest
+variables:
+  QT_QPA_PLATFORM: offscreen
+  QT_QUICK_BACKEND: software
+before_script:
+  - pacman -Syu --noconfirm --needed git gcc cmake ninja qt6-base qt6-declarative ttf-dejavu desktop-file-utils appstream
+uji:
+  script: ./tools/ci.sh
+  artifacts:
+    when: always
+    reports:
+      junit: build-ci/junit.xml
+```
+
+**Bedah kata per kata (GitHub Actions):**
+- `on: pull_request` dan `push` ke `main`: dijalankan untuk setiap PR dan tiap gabungan ke `main`.
+- `permissions: contents: read`: token workflow hanya bisa membaca. Naikkan izin **per job** bila perlu.
+- `concurrency ... cancel-in-progress`: PR yang diperbarui membatalkan run lama, menghemat sumber daya.
+- `container: archlinux:latest`: job berjalan di dalam kontainer Arch, sama seperti lokal.
+- `actions/checkout@<SHA>`: **Anda harus mengganti** placeholder dengan hash commit 40 karakter dari rilis yang Anda tinjau, dengan nomor versi di komentar. Git perlu terpasang sebelum checkout agar bisa memakai `git`.
+- `persist-credentials: false`: token tak dibiarkan tersimpan di konfigurasi git setelah checkout.
+- `upload-artifact ... if: always()`: laporan JUnit diunggah baik tes lulus maupun gagal.
+- Di GitLab, `artifacts: reports: junit:` membuat hasil tes tampil di antarmuka.
+
+**Pengerasan pipeline** (kaitan 13.1.7):
+- **Sematkan ke SHA commit berpanjang penuh.** Dokumentasi keamanan GitHub menyarankan penyematan action ke SHA commit berpanjang penuh, dan memperingatkan bahwa workflow dengan pemicu `pull_request_target` atau `workflow_run` tidak boleh men-checkout kode pull request yang tak tepercaya. GitHub juga menyebut praktik baik: izin bawaan `GITHUB_TOKEN` hanya-baca untuk isi repositori, dinaikkan per job bila perlu, dan penyematan SHA lengkap adalah satu-satunya cara memakai action sebagai rilis yang tak berubah. Tag seperti `@v4` dapat dipindahkan.
+- **Bedakan pemicu.** Pemicu `pull_request` menjalankan kode dari fork dengan token terbatas dan tanpa rahasia, sedangkan `pull_request_target` berjalan di konteks repositori dasar dan dapat melihat rahasia. Jadikan `pull_request` sebagai bawaan untuk kontribusi luar.
+- **Workflow adalah kode berhak tinggi.** Sebuah workflow dapat membaca token, memakai rahasia, dan menerbitkan artefak, jadi `.github/workflows/**` layak mendapat peninjau khusus. Tetapkan pemilik berkas (CODEOWNERS) untuk folder itu.
+- **Jangan taruh kunci penandatanganan di CI.** Tandatangani tag dan tarball secara lokal (13.4.6). CI cukup memverifikasi.
+- **Sematkan citra kontainer** dengan *digest* (`archlinux@sha256:...`) bila butuh build yang dapat diulang, dan perbarui terjadwal.
+- **Batasi:** `timeout-minutes`, tanpa jaringan di langkah uji bila mungkin, retensi artefak pendek.
+
+**Mempercepat:**
+- `ccache`: `sudo pacman -S ccache` dan konfigurasi `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache`.
+- Urutan gerbang **cepat dulu**: format dan lint (detik), build, tes unit dan komponen, baru yang lambat.
+- Matriks versi Qt: satu job pada Qt minimum yang Anda dukung (mis. 6.8 LTS) dan satu pada Qt terbaru atau "next" yang diizinkan gagal (lihat 13.4.7).
+
+**Pilihan platform CI:**
+
+| Platform | Catatan |
+|---|---|
+| GitHub Actions | Paling umum, YAML, ekosistem action (sematkan SHA!) |
+| GitLab CI | Terintegrasi dengan registri dan laporan JUnit |
+| Forgejo/Gitea Actions, Woodpecker CI | Dapat dihosting sendiri, mirip YAML |
+| builds.sr.ht | Manifest YAML, cocok alur terminal |
+| `podman run ... ./tools/ci.sh` lokal | CI paling sederhana, tanpa layanan eksternal |
+
+---
+
+## 13.4.6 Proses rilis dan changelog
+
+> *Rilis yang membosankan adalah rilis yang berhasil.*
+
+**Konsep.** Rilis adalah rangkaian langkah yang dapat diulang, bukan peristiwa dramatis. Changelog adalah surat untuk **pengguna**: apa yang berubah dan apa artinya bagi mereka.
+
+**Keep a Changelog (1.1.0).** Catat perubahan per rilis, dikelompokkan: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, **Security**. Bagian `[Unreleased]` di atas menampung perubahan yang belum dirilis. Tanggal berformat ISO 8601, dan changelog ditulis untuk manusia (bukan salinan mentah riwayat git).
+
+`CHANGELOG.md`:
+
+```markdown
+# Changelog
+
+Semua perubahan penting pada proyek ini dicatat di sini. Formatnya mengikuti
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan proyek ini
+mengikuti [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-08
+### Added
+- Aplikasi contoh Qt Quick dengan integrasi desktop (.desktop, ikon, metainfo).
+- Logging terkategori (`app`, `app.backend`) dan opsi `--version`.
+### Security
+- Pemuatan halaman hanya lewat daftar putih kunci.
+
+[Unreleased]: https://example.org/hello-qt/compare/v0.1.0...HEAD
+[0.1.0]: https://example.org/hello-qt/releases/tag/v0.1.0
+```
+
+**Draf otomatis dengan `git-cliff`.** git-cliff membangkitkan changelog dari riwayat git yang mengikuti Conventional Commits, dapat disesuaikan lewat regex dan templat, dan mendukung opsi seperti `--unreleased`, `--tag`, dan `--prepend`.
+
+```bash
+sudo pacman -S --needed git-cliff          # verifikasi: pacman -Si git-cliff
+git cliff --init keepachangelog            # templat gaya Keep a Changelog (periksa: git cliff --help)
+git cliff --unreleased --tag v0.2.0 --prepend CHANGELOG.md
+```
+
+**Bedah:** `--unreleased` hanya memuat commit sejak tag terakhir, `--tag v0.2.0` memberi nama rilis yang akan dibuat, `--prepend` menambahkan bagian baru di atas berkas yang ada. Perlakukan hasilnya sebagai **draf**. Sunting agar bermakna bagi pengguna dan pindahkan hal yang berkaitan keamanan ke bagian `Security`.
+
+**Daftar periksa rilis:**
+
+```
+ [ ] cabang main, pohon kerja bersih, up to date
+ [ ] versi konsisten: CMakeLists.txt, metainfo (<release>), CHANGELOG, (PKGBUILD)
+ [ ] tools/ci.sh hijau
+ [ ] changelog diperbarui dan ditinjau
+ [ ] tag bertanda tangan vX.Y.Z, diverifikasi
+ [ ] tarball sumber + checksum + tanda tangan terlepas
+ [ ] dorong tag, buat rilis
+ [ ] perbarui paket: PKGBUILD (pkgver, updpkgsums), manifest Flatpak, AppImage
+ [ ] umumkan, pantau laporan masalah
+```
+
+**Skrip `tools/release.sh`** (menyiapkan rilis **lokal**; tidak mendorong apa pun):
+
+```bash
+#!/usr/bin/env bash
+# pemakaian: tools/release.sh X.Y.Z
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ver="${1:?pemakaian: tools/release.sh X.Y.Z}"
+[[ "$ver" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+    || { echo "bukan SemVer polos: $ver" >&2; exit 1; }
+
+git diff --quiet && git diff --cached --quiet \
+    || { echo "pohon kerja tidak bersih" >&2; exit 1; }
+[[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] \
+    || { echo "bukan di cabang main" >&2; exit 1; }
+
+cmake_ver="$(sed -n 's/^project(HelloQt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+[[ "$cmake_ver" == "$ver" ]] \
+    || { echo "CMakeLists.txt berversi $cmake_ver, bukan $ver" >&2; exit 1; }
+grep -q "version=\"$ver\"" data/org.example.HelloQt.metainfo.xml \
+    || { echo "metainfo belum memuat rilis $ver" >&2; exit 1; }
+grep -q "^## \[$ver\]" CHANGELOG.md \
+    || { echo "CHANGELOG.md belum memuat bagian [$ver]" >&2; exit 1; }
+
+./tools/ci.sh
+
+git tag -s "v$ver" -m "Hello Qt $ver"
+git verify-tag "v$ver"
+
+mkdir -p dist
+git archive --format=tar.gz --prefix="hello-qt-$ver/" -o "dist/hello-qt-$ver.tar.gz" "v$ver"
+( cd dist && sha256sum "hello-qt-$ver.tar.gz" > "hello-qt-$ver.tar.gz.sha256" )
+gpg --detach-sign --armor "dist/hello-qt-$ver.tar.gz"
+
+echo "Siap. Periksa dist/, lalu: git push origin main \"v$ver\""
+```
+
+**Bedah kata per kata:**
+- `set -euo pipefail`: berhenti pada galat apa pun, variabel tak terdefinisi, atau kegagalan dalam pipa.
+- `${1:?pesan}` menghentikan skrip dengan pesan bila argumen versi tak diberikan.
+- Regex versi hanya menerima `X.Y.Z` tanpa nol di depan (SemVer), sesuai aturan spesifikasi.
+- `git diff --quiet && git diff --cached --quiet`: pohon kerja dan area *stage* harus bersih.
+- `sed -n 's/.../\1/p'` mengambil nomor versi dari baris `project(HelloQt VERSION ...)`.
+- Tiga pemeriksaan `grep` memastikan **versi konsisten** di CMake, metainfo, dan changelog sebelum apa pun dibuat.
+- `./tools/ci.sh` harus lulus.
+- `git tag -s` dan `git verify-tag` membuat dan memeriksa tag bertanda tangan.
+- `git archive ... "v$ver"` membuat tarball dari **tag** (bukan pohon kerja) sehingga isinya persis rilis. `sha256sum` dan `gpg --detach-sign` menyiapkan keutuhan (13.3.6). Skrip ini berhenti sebelum mendorong: manusia memutuskan langkah terakhir.
+- Untuk mengecualikan berkas pengembangan dari tarball, pakai `.gitattributes`, mis. `tools/ export-ignore`.
+
+**Setelah rilis:** perbarui `pkgver` dan checksum di `PKGBUILD` (`updpkgsums`), manifest Flatpak (`type: archive` dengan `sha256`), dan kosongkan `[Unreleased]` untuk siklus berikutnya. `appstreamcli news-to-metainfo` dapat mengubah berkas NEWS menjadi entri `<releases>` AppStream (periksa dukungan format NEWS di versi Anda).
+
+**Jenis rilis dan perbaikan darurat:**
+
+| Jenis | Cara |
+|---|---|
+| Pra-rilis (`0.2.0-rc.1`) | Tag dan tarball seperti biasa, ditandai pra-rilis. Pengguna mencoba sebelum stabil |
+| Rilis stabil | Semua daftar periksa di atas |
+| Perbaikan darurat (`0.1.1`) | `git switch -c hotfix/0.1.x v0.1.0`, `cherry-pick` perbaikan, rilis PATCH baru. **Jangan mengubah tag lama** |
+| Menarik rilis | Terbitkan rilis perbaikan baru dan catat di `Security` atau `Fixed`. Isi versi yang sudah dirilis tak diubah |
+
+**Kebijakan dukungan:** tulis di `SECURITY.md` versi mana yang menerima perbaikan keamanan (mis. hanya rilis MINOR terbaru).
+
+---
+
+## 13.4.7 Kebijakan dependensi
+
+> *Setiap dependensi adalah hubungan jangka panjang.*
+
+**Konsep.** Setiap dependensi membawa manfaat dan **biaya tetap**: pembaruan, risiko keamanan, lisensi, dan kemungkinan ditinggalkan pemeliharanya. Kebijakan tertulis membuat keputusan menambah dependensi disengaja, bukan kebetulan.
+
+**Jenis dependensi:** Qt, pustaka sistem, pustaka yang di-*vendor* atau diambil `FetchContent`, modul QML pihak ketiga (dapat membawa plugin C++), alat build (CMake, kompilator), dan komponen CI (citra, action).
+
+**Kriteria menambah dependensi** (isi di `docs/DEPENDENCIES.md`, dan tulis ADR untuk yang besar):
+
+| Pertanyaan | Isi yang dicatat |
+|---|---|
+| Apakah benar-benar dibutuhkan? | Masalah yang dipecahkan. Apakah Qt atau pustaka standar sudah cukup? |
+| Apakah dipelihara? | Rilis terakhir, aktivitas, jumlah pemelihara (risiko "satu orang") |
+| Lisensinya? | Kompatibel dengan lisensi proyek dan cara distribusi (LGPL, MIT, ...) |
+| Riwayat keamanan? | CVE sebelumnya, kecepatan perbaikan |
+| Ukuran dan dependensi transitifnya? | Apa lagi yang ikut masuk |
+| Cara memperbarui? | Siapa, seberapa sering, dan bagaimana dites |
+| Bagaimana keluar? | Apakah dibungkus di balik antarmuka sendiri sehingga bisa diganti |
+
+**Kebijakan versi Qt.** Tetapkan dan tuliskan: minimum yang didukung (`find_package(Qt6 6.8 REQUIRED ...)`) dan yang diuji (mis. LTS dan terbaru). Ikuti pengumuman rilis dan keamanan Qt (13.1.7). Gunakan `QT_DISABLE_DEPRECATED_UP_TO` (12.2.5) supaya pemakaian API yang akan dihapus ketahuan lebih awal. Satu job CI pada Qt "next" yang boleh gagal memberi peringatan dini.
+
+**Menyematkan dan menjaga dependensi:**
+- **Sematkan** `FetchContent` ke hash commit (bukan nama tag atau cabang), dan arsip dengan `URL_HASH`:
+  ```cmake
+  include(FetchContent)
+  FetchContent_Declare(pustaka-x
+      GIT_REPOSITORY https://example.org/pustaka-x.git
+      GIT_TAG        <hash-commit-40-karakter>      # v1.2.3, SEMATKAN hash
+      FIND_PACKAGE_ARGS                              # CMake ≥ 3.24: utamakan paket sistem
+  )
+  FetchContent_MakeAvailable(pustaka-x)
+  ```
+  `FIND_PACKAGE_ARGS` membuat CMake mencoba `find_package` lebih dulu, penting untuk paket distro yang dibangun tanpa jaringan (13.3.2).
+- **Pantau kerentanan:** `arch-audit` (13.1.7), pengumuman Qt, dan alat pemindai untuk dependensi yang Anda bundel (AppImage, Flatpak).
+- **Hapus yang tak dipakai:** `namcap` melaporkan dependensi berlebih (13.3.2), dan `cmake --graphviz=build/deps.dot build` menggambar graf target. `pactree hello-qt` menunjukkan pohon dependensi paket.
+- **Jadwalkan tinjauan:** misalnya bulanan, atau tiap rilis MINOR Qt.
+
+**Kepatuhan lisensi: REUSE.** Spesifikasi REUSE meminta setiap berkas memuat keterangan hak cipta dan pengenal lisensi SPDX, dengan teks lisensi di folder `LICENSES/`. Alat `reuse` memeriksa kepatuhan.
+
+```
+// SPDX-FileCopyrightText: 2026 Nama Anda <surel@example.org>
+// SPDX-License-Identifier: MIT
+```
+
+```bash
+reuse lint        # alat resmi REUSE (periksa ketersediaan: pacman -Ss reuse)
+```
+
+Pengenal SPDX juga dipakai di `license=()` pada `PKGBUILD` (13.3.2).
+
+**SBOM per rilis** (13.1.7): hasilkan daftar komponen (SPDX atau CycloneDX) dengan alat yang Anda percayai dan sertakan pada rilis. Qt sendiri menyediakan SBOM untuk instalasinya.
+
+**Menangani dependensi yang ditinggalkan atau bermasalah:** punya rencana: ganti (karena sudah dibungkus), fork (bila sanggup memelihara), atau hapus fitur. Tulis ADR saat memutuskan.
+
+**Pilihan lain:**
+
+| Opsi | Kapan | Catatan |
+|---|---|---|
+| Dependensi sistem (`find_package`) | Paket distro | Pembaruan dikelola distro |
+| `FetchContent` tersemat hash | Pustaka kecil, perlu versi tertentu | Pastikan ada jalur tanpa jaringan |
+| *Vendoring* | Perlu kendali penuh atau patch | Anda yang memantau kerentanan |
+| Submodule git | Pustaka yang sering Anda ubah bersama | Tambahkan ke `docs/DEPENDENCIES.md` |
+
+---
+
+## D. Terminologi esensial
+
+| Istilah | Arti dan contoh |
+|---|---|
+| SemVer | Skema versi `MAJOR.MINOR.PATCH` dengan arti kompatibilitas |
+| Pra-rilis / metadata build | `-rc.1` (prioritas lebih rendah) / `+sha.abc` (diabaikan saat membandingkan) |
+| Tag | Penanda commit tertentu, mis. `v0.1.0` |
+| Conventional Commits | Konvensi pesan commit `tipe(cakupan): deskripsi` |
+| Commit atomik | Satu perubahan logis per commit |
+| `--autosquash` | Melipat commit `fixup!` ke commit asalnya saat rebase interaktif |
+| `git bisect` | Mencari commit penyebab bug dengan pencarian biner |
+| Kategori logging | Nama area untuk menyaring pesan (`app.backend`) |
+| Message handler | Fungsi yang menerima semua pesan log (`qInstallMessageHandler`) |
+| ADR | Catatan keputusan arsitektur bernomor dan berstatus |
+| Docs-as-code | Dokumentasi di repositori yang ditinjau bersama kode |
+| CI | Integrasi berkelanjutan: build dan tes otomatis pada tiap perubahan |
+| Artefak | Berkas hasil job CI (laporan, paket) |
+| Changelog | Daftar perubahan per rilis untuk pengguna |
+| Sematan (pinning) | Mengikat dependensi ke versi atau hash yang tak berubah |
+| REUSE / SPDX | Standar penandaan hak cipta dan lisensi per berkas |
+| SBOM | Daftar komponen perangkat lunak |
+| Deprecation | Menandai fitur usang sebelum dihapus |
+
+## E. Hubungan dengan modul lain
+
+```
+ 12.1.3 Logging runtime ──────┐
+ 12.2.6 Hook, skrip check ────┤
+ 12.4 CI, tes, DoD, review ───┼─▶  13.4 Rekayasa PL  ──▶ pagar bagi semua perubahan ke depan
+ 13.1 Keamanan, rantai pasok ─┤       (versi · git · log · docs · CI · rilis · dependensi)
+ 13.2 journald, direktori XDG ┤
+ 13.3 Packaging, rilis paket ─┘
+```
+
+## F. Sumber referensi
+
+**Versi, git, rilis**
+- Semantic Versioning 2.0.0: https://semver.org/
+- Pro Git: https://git-scm.com/book/en/v2
+- `git rebase`: https://git-scm.com/docs/git-rebase · `git bisect`: https://git-scm.com/docs/git-bisect · `git commit`: https://git-scm.com/docs/git-commit
+- Conventional Commits 1.0.0: https://www.conventionalcommits.org/en/v1.0.0/
+- Cara menulis pesan commit: https://cbea.ms/git-commit/
+- Keep a Changelog 1.1.0: https://keepachangelog.com/en/1.1.0/
+- git-cliff: https://git-cliff.org/ · https://github.com/orhun/git-cliff
+- CalVer: https://calver.org/
+- Arch Wiki, VCS package guidelines (`pkgver()`): https://wiki.archlinux.org/title/VCS_package_guidelines
+
+**Logging (Qt 6.12)**
+- `QLoggingCategory`: https://doc.qt.io/qt-6/qloggingcategory.html
+- `<QtLogging>`: https://doc.qt.io/qt-6/qtlogging.html
+- `QCommandLineParser`: https://doc.qt.io/qt-6/qcommandlineparser.html
+
+**Dokumentasi dan ADR**
+- Nygard, Documenting Architecture Decisions: https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions
+- Fowler, Architecture Decision Record: https://www.martinfowler.com/bliki/ArchitectureDecisionRecord.html
+- ADR GitHub (MADR dan alat): https://adr.github.io/ · https://adr.github.io/madr/
+- `adr-tools`: https://github.com/npryce/adr-tools
+- Diátaxis: https://diataxis.fr/
+
+**CI dan keamanan pipeline**
+- GitHub Actions, Secure use reference: https://docs.github.com/en/actions/reference/security/secure-use
+- GitLab CI/CD: https://docs.gitlab.com/ci/
+- `ctest`: https://cmake.org/cmake/help/latest/manual/ctest.1.html
+
+**Dependensi dan lisensi**
+- REUSE: https://reuse.software/
+- Daftar lisensi SPDX: https://spdx.org/licenses/
+- CMake `FetchContent`: https://cmake.org/cmake/help/latest/module/FetchContent.html
+
+Dokumentasi Semantic Versioning, `QLoggingCategory`, dan `<QtLogging>` saya buka dan periksa langsung. Spesifikasi Conventional Commits, `git-cliff`, praktik ADR, dan panduan keamanan GitHub Actions saya cocokkan lewat hasil pencarian. Tautan lain adalah halaman resmi yang stabil. Beri tahu saya bila ada yang tak terbuka.
+
+## G. Tips dan praktik terbaik
+
+1. **Satu sumber versi** (CMake) yang disuntikkan ke kode, dan **diuji** (`hello --version`).
+2. **Commit kecil dan atomik**, dengan pesan yang menjelaskan *mengapa*. Pakai `fixup` dan `autosquash` daripada "perbaiki typo".
+3. **Jangan menulis ulang riwayat bersama atau yang sudah dirilis.** `--force-with-lease` hanya untuk cabang pribadi.
+4. **Deklarasikan kategori log dengan tingkat bawaan `QtInfoMsg`**, dan nyalakan debug hanya saat perlu.
+5. **Jangan mencatat rahasia, data pribadi, atau masukan mentah.**
+6. **Tulis ADR untuk keputusan yang sulit dibatalkan.** ADR diterima tak diedit, diganti.
+7. **CI = skrip yang sama dengan lokal.** Sematkan SHA, izin token minimal, tanpa rahasia untuk kode luar.
+8. **Rilis lewat skrip** yang memeriksa konsistensi dan berhenti sebelum mendorong.
+9. **Changelog untuk manusia**, dengan bagian `Security` yang jujur.
+10. **Setiap dependensi punya alasan tertulis**, hash tersemat, dan jadwal tinjauan.
+
+## H. Potensi kesalahan umum dan solusi
+
+| Kesalahan | Gejala | Solusi |
+|---|---|---|
+| Commit besar tanpa pesan jelas | `git blame` dan `bisect` tak berguna | Commit atomik, Conventional Commits, `git add -p` |
+| Log tak terkategori | Tak bisa disaring, berisik | Kategori dengan tingkat bawaan `QtInfoMsg` |
+| Mengira `app.backend.debug=true` mengaktifkan debug yang sebelumnya mati | Tak berpengaruh (debug sudah aktif) | Deklarasikan dengan `QtInfoMsg` atau pasang `*.debug=false` dulu |
+| Tidak mencatat alasan keputusan arsitektur | Keputusan diperdebatkan ulang, alasan hilang | ADR bernomor dan berstatus |
+| Mengedit ADR yang sudah diterima | Riwayat alasan terhapus | ADR baru yang menggantikan |
+| Versi ditulis di banyak tempat | Rilis dengan versi tak konsisten | Satu sumber (CMake), skrip rilis memeriksa konsistensi |
+| `pkgver` dengan tanda hubung | `makepkg` menolak | `0.2.0rc1` |
+| Mengubah tag atau rilis yang sudah dipublikasikan | Pengguna memegang isi berbeda dengan nomor sama | Rilis versi baru |
+| `uses: aksi@v4` di CI | Tag dapat dipindahkan | Sematkan SHA lengkap |
+| `pull_request_target` yang men-checkout kode PR | Kode luar jalan dengan rahasia | Pakai `pull_request`, pisahkan alur berhak tinggi |
+| Kunci tanda tangan di CI | Pencurian kunci lewat pipeline | Tandatangani lokal |
+| Dependensi tanpa kebijakan | Pustaka ditinggalkan, kerentanan menumpuk | `docs/DEPENDENCIES.md`, `arch-audit`, tinjauan terjadwal |
+| Changelog = salinan `git log` | Tak berguna bagi pengguna | Sunting draf `git-cliff` untuk manusia |
+
+## I. Latihan 15 menit dan cek pemahaman
+
+**Latihan (dari kurikulum): tulis satu ADR (konteks, keputusan, konsekuensi) untuk pilihan arsitektur di proyek latihan Anda.**
+
+1. Pilih satu keputusan yang **sulit dibatalkan** di proyek Anda: mis. cara menyimpan rahasia, mekanisme memuat halaman (`GerbangMuat`), format paket, atau memakai portal.
+2. Salin templat 13.4.4 ke `docs/adr/0001-<judul-pendek>.md` (gaya `NNNN-kata-kunci.md`). Isi:
+   - **Konteks:** kekuatan yang bekerja (kebutuhan, ancaman dari `THREAT-MODEL.md`, kendala teknis).
+   - **Keputusan:** satu kalimat aktif: "Kami akan ...".
+   - **Konsekuensi:** hasil baik dan buruk, pekerjaan lanjutan, dan kapan ditinjau ulang.
+3. Atur **Status** (`Diusulkan`, lalu `Diterima` setelah ditinjau).
+4. Commit dengan format Conventional Commits:
+   ```bash
+   git add docs/adr/0001-rahasia-disimpan-di-keyring.md
+   git commit -m "docs(adr): catat keputusan penyimpanan rahasia di keyring"
+   ```
+5. Contoh jawaban lengkap ada di 13.4.4 (ADR 0001 tentang QtKeychain).
+6. **Bonus 1:** tulis ADR 0002 yang **menggantikan** ADR 0001 (bayangkan Qt menyediakan API keyring resmi). Ubah status 0001 menjadi "Digantikan oleh ADR 0002", tanpa mengubah isinya.
+7. **Bonus 2:** pasang hook `commit-msg` (`git config core.hooksPath .githooks`) dan coba commit dengan pesan buruk.
+8. **Bonus 3:** jalankan `./build/hello` dengan dan tanpa `QT_LOGGING_RULES='app.backend.debug=true'` dan bandingkan.
+9. **Bonus 4:** jalankan `tools/ci.sh` di kontainer (`podman run ...`), lalu coba `tools/release.sh 0.1.0` (skrip berhenti sebelum mendorong apa pun).
+10. **Bonus 5:** buat `docs/DEPENDENCIES.md` dengan tabel kriteria untuk dependensi `hello-qt` (Qt, `qtkeychain-qt6`).
+
+**Cek pemahaman: apa manfaat kategori logging dibanding `qDebug` biasa?**
+
+`qDebug()` hanyalah satu kategori bawaan untuk seluruh program: semua pesannya bercampur dan tak bisa disaring per area. Kategori logging memberi beberapa keuntungan:
+1. **Penyaringan per area dan tingkat saat runtime**, tanpa kompilasi ulang, lewat `QT_LOGGING_RULES`, berkas `qtlogging.ini`, atau kode (12.1.3). Anda bisa menyalakan debug hanya untuk `app.backend` saat mendiagnosis.
+2. **Biaya rendah saat mati.** Argumen pesan tidak dievaluasi bila tingkatnya dinonaktifkan, jadi log yang rapat pun tak membebani jalur panas.
+3. **Konteks yang jelas.** Nama kategori tampil di pesan (`%{category}`) dan terbawa ke sistem terstruktur seperti journald, sehingga mudah dicari.
+4. **Kebijakan yang konsisten.** Tingkat bawaan per kategori (mis. debug mati lewat `QtInfoMsg`) membuat produksi sunyi dan diagnosis bisa dinyalakan sesuai kebutuhan.
+5. **Dapat diuji dan dikelola**, misalnya dengan `ignoreWarning` pada tes (12.3.2) dan penamaan hierarkis (`app.net.tls`).
+
+---
+
+## Ringkasan Fase 13
+
+Setelah empat modul ini Anda dapat:
+- **Mengamankan aplikasi** dengan threat model, penanganan input tak tepercaya, TLS, rahasia di keyring, sandbox, dan rantai pasok terkendali (13.1).
+- **Mengintegrasikannya ke desktop Linux**: direktori XDG, berkas `.desktop` dan ikon, notifikasi dan tray lewat D-Bus, portal, layanan systemd user, dan perbedaan Wayland dan X11 (13.2).
+- **Mengemasnya**: aturan `install` CMake, `PKGBUILD`, skrip deploy Qt, AppImage, Flatpak, serta menguji paket di lingkungan bersih (13.3).
+- **Merawat proyeknya**: versi semantik, riwayat git bersih, logging terkategori, dokumentasi dan ADR, CI yang dikeraskan, proses rilis dengan changelog, dan kebijakan dependensi (13.4).
+
+**Fase 13 selesai.**
 
 > - **[⬆️ Ke Atas](#)**
 > - **[➡️ Selanjutnya][selanjutnya]**
