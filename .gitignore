@@ -1,0 +1,11 @@
+# https://dart.dev/guides/libraries/private-files
+# Created by `dart pub`
+.dart_tool/
+.vscode
+programmer/technology/markdown/markdown/README/README.md
+# Mengabaikan semua file yang diawali dengan underscore
+_*
+
+# Mengabaikan semua file dengan extensi berikut di sembarang lokasi:
+*.txt
+.dart_tool
