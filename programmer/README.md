@@ -150,7 +150,7 @@ Dokumen ini memetakan banyak bahasa / bahasa-domain ke dalam: **Level Abstraksi*
 | XSD (XML Schema)                                             |                Schema | XML schema                         | XML validation                         | Parsers (Java/.NET)                               | XSD semantics                                                         |
 | Graphviz DOT                                                 |                   DSL | Graph description                  | Visualization                          | Graphviz (C)                                      | DOT syntax, layout engines                                            |
 | PlantUML                                                     |                   DSL | Diagram specification              | Diagrams                               | PlantUML (Java)                                   | PlantUML syntax, rendering backends                                   |
-| Markdown / CommonMark                                        |                Markup | Document markup                    | Docs/blogs                             | Parsers (JS/Python/Rust)                          | Spec compliance, extensions                                           |
+| [Markdown / CommonMark][markdown]                                        |                Markup | Document markup                    | Docs/blogs                             | Parsers (JS/Python/Rust)                          | Spec compliance, extensions                                           |
 | reStructuredText (reST)                                      |                Markup | Document markup                    | Sphinx docs                            | docutils (Python)                                 | reST syntax, directive API                                            |
 | AsciiDoc / Asciidoctor                                       |                Markup | Document markup                    | Docs, books                            | Asciidoctor (Ruby/JS)                             | Extension API, templates                                              |
 | LaTeX / TeX                                                  |                Markup | Typesetting DSL                    | Academic publishing                    | TeX engine (C/WEB/Web2C)                          | TeX macros, engine internals                                          |
@@ -658,3 +658,4 @@ Hasil komprehensif ini mencakup **spektrum ekosistem perangkat lunak**, sehingga
 [sh]: ./technology/sh/sh.md
 [qml]: ./technology/qml/qml.md
 [flutter]: ./technology/flutter/README.md
+[markdown]:./technology/markdown/README.md
