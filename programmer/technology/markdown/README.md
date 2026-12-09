@@ -1,5 +1,7 @@
 # **[Kurikulum Markdown][0]**
 
+[ringkasan](./markdown/README.md)
+
 Selamat! Anda telah membuat keputusan yang sangat baik untuk mendalami **Markdown**. Sebagai format yang ringkas, fleksibel, dan universal, Markdown adalah salah satu alat yang paling mendasar namun kuat dalam ekosistem IT dan penulisan modern. Kuasai Markdown, dan Anda akan menemukan diri Anda jauh lebih efisien dalam berbagai tugas, mulai dari menulis dokumentasi teknis hingga catatan pribadi dan bahkan pembuatan blog.
 
 Berikut adalah kurikulum yang telah disusun secara komprehensif dan mendalam untuk menguasai Markdown, dari tingkat pemula hingga ahli.

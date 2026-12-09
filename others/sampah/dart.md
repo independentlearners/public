@@ -294,6 +294,7 @@ extension WordUtils on Word {
   }
 }
 ```
+
 Kode Birdle ini bahan belajar logika yang sangat tepat. Ukurannya ringkas, tetapi memuat hampir semua keputusan desain yang akan Anda temui di program nyata: memodelkan data, memisahkan *menghitung* dari *mengubah state*, menjaga objek selalu valid, dan menangani kasus tepi. Saya mulai dari peta besar, lalu turun ke tiap potongan kode: sintaksnya kata per kata, perannya, dan alasan ia dipilih.
 
 **Isi:** 0 Peta besar · 1 Header dan import · 2 `HitType` · 3 `Letter` · 4 Data kata · 5 `Game` · 6 `Word` · 7 `WordUtils` · 8 Catatan kritis · 9 Latihan
