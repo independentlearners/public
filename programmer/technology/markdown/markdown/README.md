@@ -2580,7 +2580,6 @@ Untuk membuat **tampilan di Markdown yang bisa digeser secara horizontal** (scro
 
 Berikut format **Markdown + HTML**-nya:
 
-```markdown
 <div style="overflow-x: auto; white-space: pre;">
 
 ```
@@ -2601,7 +2600,6 @@ Berikut format **Markdown + HTML**-nya:
 ```
 
 </div>
-```
 
 ### Penjelasan:
 
