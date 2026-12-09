@@ -2616,10 +2616,8 @@ Berikut format **Markdown + HTML**-nya:
 * **GitHub, GitLab, atau platform markdown lainnya yang mendukung HTML inline** bisa langsung membaca ini.
 * Jika Markdown parser **tidak mengizinkan HTML**, maka cara alternatifnya adalah menggunakan *scrollable block* bawaan seperti yang biasa digunakan pada GitHub:
 
-````markdown
 ```text
 (isi panjang diagram di sini)
-````
 
 ```
 
@@ -2628,7 +2626,8 @@ Namun, yang ini hanya *muncul horizontal scroll* **jika layout halaman memang ti
 ---
 
 <div style="overflow-x: auto;white-space: pre;background-color: var(--vscode-editor-background);padding: 1em;border-radius: 6px;font-family: monospace;color: var(--vscode-editor-foreground);
-">┌──────────────────────────────────────────────────────────┐
+">
+┌──────────────────────────────────────────────────────────┐
 │                      MyApp (StatelessWidget)             │
 │                (Induk utama aplikasi Flutter)            │
 └───────────────────────┬──────────────────────────────────┘
@@ -2662,3 +2661,28 @@ Namun, yang ini hanya *muncul horizontal scroll* **jika layout halaman memang ti
 │ TeksStateless (Stateless)│      │ SpasiVertikal (Stateless)│      │ TombolCounter (Stateful) │
 │("Saya adalah Stateless" )│      │ (tinggi: 20)             │      │ (Counter: 0, Tombol)     │
 └──────────────────────────┘      └──────────────────────────┘      └──────────────────────────┘</div>
+
+### Membelah dua tampilan pada satu halaman
+````markdown
+<div style="display: flex; gap: 20px;">
+
+<div style="flex: 1;">
+
+### Tampilan Kiri
+Ini isi kolom kiri.
+- Poin 1
+- Poin 2
+
+</div>
+
+<div style="flex: 1;">
+
+### Tampilan Kanan
+Ini isi kolom kanan.
+- Poin A
+- Poin B
+
+</div>
+
+</div>
+````
