@@ -10,12 +10,14 @@
   <summary>📃 Daftar Isi</summary>
 
 ---
+
+
 | Modul | Judul | Status |
 | --- | --- | --- |
 | 14.1 | Tipe Kustom Tingkat Lanjut | selesai (dokumen ini) |
-| 14.2 | QQuickItem Kustom dan Scene Graph | menunggu konfirmasi |
-| 14.3 | Plugin dan Arsitektur Modular | belum |
-| 14.4 | Membangun Pustaka UI dan Design System | belum |
+| 14.2 | QQuickItem Kustom dan Scene Graph | selesai (dokumen ini) |
+| 14.3 | Plugin dan Arsitektur Modular | selesai (dokumen ini) |
+| 14.4 | Membangun Pustaka UI dan Design System | menunggu konfirmasi |
 | 14.5 | Membaca dan Belajar dari Source Qt | belum |
 | 14.6 | Menambah Fitur pada Proyek Asing (baru) | belum |
 | 14.7 | Peta Keputusan Modul Qt (baru) | belum |
@@ -1656,7 +1658,2011 @@ Window {
 
 *Anda baru saja menambah kosakata baru ke bahasa QML. Teruslah berevolusi.*
 
-**Status:** Modul 14.1 selesai.
+**Status:** Modul 14.1 selesai. Modul berikutnya: **Modul 14.2 — QQuickItem Kustom dan Scene Graph**.
+
+---
+
+## Modul 14.2 — QQuickItem Kustom dan Scene Graph
+
+**Cara verifikasi modul ini.** Selain kompilasi dan skrip uji seperti 14.1, kali ini item visual benar-benar **dirender** dan pikselnya diperiksa: Qt 6.4.2 dengan backend RHI OpenGL (Mesa llvmpipe) di bawah Xvfb, plus backend *basic loop* dan *software* sebagai pembanding. Label sama: **\[uji\]**, **\[dok\]** (dokumentasi Qt 6.12), **\[belum diuji lokal\]**.
+
+### Daftar isi modul
+
+1. **14.2.0** Lab: menguji item visual tanpa layar *(TAMBAHAN)*
+2. **14.2.1** Subclass `QQuickItem` — kerangka, flag, hook (`componentComplete`, `itemChange`, `geometryChange`), ukuran implisit
+3. **14.2.2** `QQuickPaintedItem` dan batasannya
+4. **14.2.3** `updatePaintNode` dan node (`QSGGeometryNode`, material) — lingkaran dari triangle strip, jebakan `DrawTriangleFan`
+5. **14.2.4** Properti dan `update()` — dirty flag, penggabungan pembaruan, `updatePolish`
+6. **14.2.5** Aturan thread render — apa berjalan di thread mana
+7. **14.2.6** Input pada item kustom — hit-test, mouse, hover, keyboard
+8. **14.2.7** Peta keputusan item visual *(TAMBAHAN)*
+9. **Penutup**: terminologi, latihan, cek pemahaman, referensi
+
+### Audit singkat sebelum memulai
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Contoh minimal | Kode `Lingkaran` benar dan tergambar **\[uji\]**, tetapi pena bawaan `QPainter` menggambar garis tepi hitam: piksel tepi atas bernilai `#233e56` (gelap) pada versi kurikulum, `#4a84b5` pada versi `setPen(Qt::NoPen)` | Dipakai, dengan `setPen(Qt::NoPen)` agar tanpa tepi |
+| 2 | Kesalahan umum 1 | Kalimat «mengakses objek GUI dari `updatePaintNode` selain di fase sinkronisasi» ambigu. Dokumentasi: `updatePaintNode` justru **aman** membaca state item karena GUI thread terblokir; yang berbahaya adalah membuat `QObject`, memancarkan signal, atau memulai timer di sana (afinitas thread render), serta menyentuh item dari callback render lain **\[dok\]** | Usulan rumusan di daftar pembaruan di bawah |
+| 3 | Daftar isi | Belum ada: `DrawTriangleFan` **tidak didukung** di Qt 6 **\[dok, uji\]**, `updatePolish`/`releaseResources`, `contains()` untuk hit-test, dan keterbatasan backend software **\[uji\]** | Ditambahkan ke subbagian terkait dan sebagai **TAMBAHAN** |
+| 4 | 14.2.3 «material» | Material kustom (shader `.qsb`) adalah bahan Modul 11.3; di sini hanya material bawaan (`QSGFlatColorMaterial`, `QSGVertexColorMaterial`) | Rujukan silang, tanpa mengulang 11.3 |
+
+### Pembaruan daftar kurikulum Modul 14.2 (TAMBAHAN)
+
+Butir 14.2.1–14.2.6 tetap. Yang ditambahkan: **14.2.0** (lab uji tanpa layar) dan **14.2.7** (peta keputusan), serta isi tambahan di dalam 14.2.1–14.2.6 (hook `itemChange`, `updatePolish`, `contains()`, `DrawTriangleFan`, backend software). Usulan rumusan *Kesalahan umum* pertama: «membuat `QObject`, memancarkan signal, atau memulai timer di `updatePaintNode`/`paint()` (berafinitas thread render); menyentuh item dari callback thread render lain (mis. `QSGNode::preprocess`)».
+
+```text
+14.2.0 Lab: uji tanpa layar (baru) · 14.2.1 Subclass QQuickItem (flag, hook, ukuran implisit) · 14.2.2 QQuickPaintedItem dan batasannya · 14.2.3 updatePaintNode dan node (QSGGeometryNode, material; DrawTriangleFan tak didukung) · 14.2.4 Properti, update(), updatePolish · 14.2.5 Aturan thread render · 14.2.6 Input pada item kustom (contains, hover, keyboard) · 14.2.7 Peta keputusan item visual (baru)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan cara membuat **item visual sendiri** di C++: dari `QQuickPaintedItem` yang mudah, sampai menyusun node scene graph langsung lewat `updatePaintNode`. Modul 11.1 sampai 11.3 menjelaskan *bagaimana* scene graph dan render loop bekerja; di sini Anda **menulis kode yang berdiri di atasnya**. Hasilnya dipakai di 14.3 (plugin berisi item kustom), 14.4 (pustaka UI), dan dibaca ulang di 14.5 (membaca implementasi `Rectangle`).
+
+### Konsep kunci dan filosofi
+
+`QQuickPaintedItem` adalah melukis dengan kuas di kanvas lalu menempelkan kanvas itu ke panggung: mudah, tetapi dua langkah (rasterisasi, lalu unggah). `updatePaintNode` adalah menyusun properti panggung langsung: lebih rumit, tetapi paling efisien. **Item adalah sutradara, node adalah panggung**: scene graph bersifat *retained* (tersimpan antar frame), jadi item hanya perlu memberi instruksi **ketika ada yang berubah**, dan hanya pada satu titik temu: fase sinkronisasi.
+
+```text
+ GUI thread                                   Render thread
+ ----------                                   -------------
+ item.update() ---- event ------------------> mulai frame
+ updatePolish()                               minta GUI thread berhenti sebentar
+ [GUI DIBLOKIR] =========== sinkronisasi ==> updatePaintNode()  <-- satu-satunya titik temu
+ [GUI dilepas] <==============================  state item disalin ke node
+ proses event, animasi                        preprocess() -> render -> swap buffer
+```
+
+Ketiga prinsip modul 14.1 tetap berlaku di sini. Satu tambahan khas insinyur keamanan dan performa: **jangan percaya bahwa kode Anda berjalan di thread GUI**. Dokumentasi menyuruh menulis kode seolah-olah render loop-nya *threaded*, bahkan ketika yang dipakai *basic* **\[dok\]**.
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Prasyarat | 11.1, 11.2 | Render loop, fase sinkronisasi, backend RHI dan renderer software |
+| Prasyarat | 11.3 | Shader dan material kustom (`.qsb`); di sini hanya material bawaan |
+| Prasyarat | 10.2, 10.3 | `Q_PROPERTY`, `QML_ELEMENT` |
+| Prasyarat | 14.1 | Properti dengan `NOTIFY`, `componentComplete()`, properti bindable |
+| Pendukung | 11.4, 12.3 | Profiling dan Qt Quick Test |
+| Penerus | 14.3 | Plugin yang membawa item kustom |
+| Penerus | 14.4 | Komponen pustaka UI berbasis item kustom |
+| Penerus | 14.5 | Membaca implementasi `Rectangle` sampai node scene graph |
+
+---
+
+### 14.2.0 Lab: menguji item visual tanpa layar *(TAMBAHAN)*
+
+**Apa dan mengapa.** Item visual hanya terbukti benar bila **terlihat benar**. Kita memakai Xvfb (layar maya) dan Mesa llvmpipe (OpenGL perangkat lunak) agar bisa merender, menangkap jendela, memeriksa piksel, dan mengirim klik, semuanya dari terminal dan CI.
+
+**Persiapan di Arch Linux:**
+
+```bash
+sudo pacman -S --needed xorg-server-xvfb mesa
+pacman -Ql xorg-server-xvfb | rg 'bin/'      # pastikan xvfb-run ada di sistem Anda
+```
+
+Tambahkan `Qt6::Test` di CMake (`find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Test)` dan `target_link_libraries(lab14 PRIVATE Qt6::Quick Qt6::Test)`). Di `main.cpp`, sebelum membuat engine, sisipkan pintu masuk uji:
+
+```cpp
+int jalankanUji142(QGuiApplication &app);            // didefinisikan di uji142.cpp
+// ... di dalam main(), setelah QGuiApplication dibuat:
+if (qEnvironmentVariableIsSet("LAB_TEST142"))
+    return jalankanUji142(app);
+```
+
+Kerangka fungsi uji (`uji142.cpp`):
+
+```cpp
+QQuickView view;
+view.setSource(QUrl(QStringLiteral("qrc:/Lab14/Uji142.qml")));   // atau loadFromModule via QML
+view.resize(400, 300);
+view.show();
+QTest::qWaitForWindowExposed(&view);
+QTest::qWait(400);                                   // beri waktu beberapa frame
+
+QImage img = view.grabWindow();                      // tangkap isi jendela
+bool ok = img.pixelColor(300, 60) == QColor("tomato");       // periksa piksel
+QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(180, 180));   // simulasi klik
+QTest::keyClick(&view, Qt::Key_Space);               // simulasi keyboard
+```
+
+**Bedah kode:** `QQuickView` — jendela yang menampung scene QML. `qWaitForWindowExposed` — tunggu jendela benar-benar tampil. `qWait(400)` — biarkan beberapa frame selesai (render thread berjalan asinkron). `grabWindow()` — mengambil gambar jendela sebagai `QImage`. `pixelColor(x, y)` — warna satu piksel. `QTest::mouseClick`/`keyClick` — mengirim event input ke jendela.
+
+**Menjalankan** (variabel lingkungan mengubah backend tanpa mengubah kode):
+
+```bash
+xvfb-run -a -s "-screen 0 800x600x24" env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 QSG_INFO=1 LAB_TEST142=1 ./build/lab14
+# variasi pembanding:
+#   ... QSG_RENDER_LOOP=basic ...        render loop satu thread
+#   ... QT_QUICK_BACKEND=software ...    adaptasi scene graph software
+```
+
+| Variabel | Fungsi |
+| --- | --- |
+| `QT_QPA_PLATFORM=xcb` | Pakai X11 (di sini Xvfb) agar ada konteks OpenGL |
+| `LIBGL_ALWAYS_SOFTWARE=1` | Paksa Mesa llvmpipe |
+| `QSG_INFO=1` | Cetak backend RHI dan render loop yang dipakai |
+| `QSG_RENDER_LOOP=basic` atau `threaded` | Paksa render loop |
+| `QT_QUICK_BACKEND=software` | Pakai adaptasi scene graph software |
+
+**\[uji\]** Dengan `QSG_INFO=1` saya melihat `Using QRhi with backend OpenGL` dan `threaded render loop` di sandbox. Dokumentasi menyebut pilihan loop bawaan bergantung platform dan driver, jadi selalu cek log di mesin Anda **\[dok\]**.
+
+**Kesalahan umum:** menguji tanpa memberi waktu frame (`qWait`) sehingga yang tertangkap masih kosong; mengira hasil di backend software berlaku untuk RHI (lihat 14.2.3); lupa bahwa `grabWindow()` mengembalikan piksel perangkat, bukan piksel logis, pada layar ber-DPI tinggi.
+
+**Referensi:** [Qt Quick Scene Graph](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [Scene Graph Adaptations](https://doc.qt.io/qt-6/qtquick-visualcanvas-adaptations.html) · [QQuickWindow](https://doc.qt.io/qt-6/qquickwindow.html)
+
+---
+
+### 14.2.1 Subclass `QQuickItem`
+
+*Semua yang tampil di Qt Quick berawal dari satu kelas. Kenali akarnya.*
+
+**Apa dan mengapa.** `QQuickItem` adalah basis semua tipe visual Qt Quick (`Item`, `Rectangle`, `Image`, dan seterusnya). Anda membuat subclass untuk dua keperluan: (1) item yang **berperilaku** tanpa menggambar (hit-test, input, tata letak), dan (2) item yang **menggambar**, lewat node scene graph (14.2.3) atau `QPainter` (14.2.2). Subclass minimal hanyalah konstruktor ditambah `QML_ELEMENT`; sisanya adalah *hook* opsional.
+
+**Konsep dan filosofi.** Item adalah sutradara: ia tidak menggambar sendiri, ia memberi instruksi kepada panggung (scene graph). Karena itu item yang tidak punya isi visual tidak perlu menyalakan `ItemHasContents`, dan item seperti itu lebih murah.
+
+Flag item **\[dok\]**:
+
+| Flag | Arti |
+| --- | --- |
+| `ItemHasContents` | Item punya isi visual dan harus dirender scene graph (wajib untuk item berbasis node) |
+| `ItemClipsChildrenToShape` | Anak dipotong sesuai batas item |
+| `ItemAcceptsInputMethod` | Mendukung input method (mis. teks CJK) |
+| `ItemIsFocusScope` | Item adalah focus scope |
+| `ItemAcceptsDrops` | Menerima drag and drop |
+| `ItemIsViewport`, `ItemObservesViewport` | Mendefinisikan atau mengamati viewport anak |
+
+Hook yang paling sering dipakai:
+
+| Hook | Kapan dipanggil | Catatan |
+| --- | --- | --- |
+| Konstruktor | Objek dibuat | Atur flag, ukuran implisit, penerimaan input |
+| `componentComplete()` | Semua properti awal terisi (lihat 14.1.6) | Panggil basis lebih dulu **\[uji\]** |
+| `itemChange(perubahan, data)` | Window, visibilitas, parent, dan lain-lain berubah | Panggil basis lebih dulu **\[uji\]** |
+| `geometryChange(baru, lama)` | `x`, `y`, `width`, `height` berubah | Sejak Qt 6.0; **wajib** memanggil basis **\[dok\]** |
+| `updatePolish()` | Di GUI thread, sebelum sinkronisasi, setelah `polish()` dipanggil | Tata letak akhir **\[dok\]** |
+| `updatePaintNode()` | Fase sinkronisasi | Lihat 14.2.3 |
+| `releaseResources()` | Item keluar dari scene, atau scene graph diinvalidasi | Lepaskan sumber GPU di luar node **\[dok\]** |
+| `contains(titik)` | Hit-test | Lihat 14.2.6 |
+
+**Sintaks inti** — kerangka hook dari `src/tombol_bulat.h` (bagian input ada di 14.2.6; berkasnya satu kelas yang sama):
+
+```cpp
+#pragma once
+#include <QQuickItem>
+#include <QStringList>
+#include <QtQml/qqmlregistration.h>
+
+class TombolBulat : public QQuickItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit TombolBulat(QQuickItem *parent = nullptr) : QQuickItem(parent)
+    {
+        setImplicitSize(48, 48);                 // ukuran bila QML tidak menetapkan width/height
+        // setFlag(ItemHasContents, true);       // HANYA bila item menggambar sesuatu (14.2.3)
+    }
+    QStringList riwayat() const { return m_riwayat; }     // alat bantu belajar
+
+protected:
+    void componentComplete() override
+    {
+        QQuickItem::componentComplete();         // selalu panggil basis lebih dulu
+        m_riwayat << QStringLiteral("componentComplete");
+    }
+    void itemChange(ItemChange perubahan, const ItemChangeData &data) override
+    {
+        QQuickItem::itemChange(perubahan, data); // selalu panggil basis
+        if (perubahan == ItemSceneChange)
+            m_riwayat << (data.window ? QStringLiteral("ItemSceneChange: masuk window")
+                                      : QStringLiteral("ItemSceneChange: keluar window"));
+        else if (perubahan == ItemVisibleHasChanged)
+            m_riwayat << (data.boolValue ? QStringLiteral("visible=true")
+                                         : QStringLiteral("visible=false"));
+    }
+
+private:
+    QStringList m_riwayat;
+};
+```
+
+**Bedah kode, kata per kata:**
+
+- `QQuickItem(parent)` — `parent` di sini adalah **parent visual** (`QQuickItem *`), berbeda dari parent `QObject`. Di QML properti `parent` adalah parent visual.
+- `setImplicitSize(48, 48)` — ukuran yang dipakai bila QML tidak menetapkan `width`/`height` **\[uji\]**.
+- `setFlag(ItemHasContents, true)` — dikomentari: item ini tidak menggambar, jadi flag tidak perlu.
+- `QQuickItem::componentComplete()` — basis menyelesaikan inisialisasi internal (mis. anchor dan state), sehingga harus dipanggil.
+- `ItemChange perubahan, const ItemChangeData &data` — jenis perubahan dan datanya (`data.window`, `data.boolValue`, `data.item`, `data.realValue`).
+- `ItemSceneChange` — item masuk atau keluar dari sebuah window; `ItemVisibleHasChanged` — visibilitas berubah.
+
+**\[uji\]** Urutan yang terekam: `componentComplete`, `ItemSceneChange: masuk window`, lalu setelah `setVisible(false)` dan `setVisible(true)`: `visible=false`, `visible=true`. Instans tanpa `width`/`height` bernilai 48 × 48.
+
+Hook geometri (dipakai penuh di 14.2.3):
+
+```cpp
+void geometryChange(const QRectF &baru, const QRectF &lama) override
+{
+    QQuickItem::geometryChange(baru, lama);      // WAJIB memanggil basis [dok]
+    if (baru.size() != lama.size()) {
+        // ukuran berubah: tandai data turunan (mis. geometri) sebagai kotor, lalu update()
+    }
+}
+```
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Contoh | Kapan | Catatan |
+| --- | --- | --- | --- |
+| Komposisi QML murni | `Item { Rectangle {...} MouseArea {...} }` | Hampir semua kontrol biasa | Tanpa C++; mulai dari sini |
+| Subclass `QQuickItem` | Kelas ini | Hit-test kustom, perilaku yang tak muat di QML | Anda mengelola hook sendiri |
+| `QQuickPaintedItem` (14.2.2) | `paint(QPainter *)` | Porting gambar dari QPainter | Dua langkah render |
+| Item berbasis node (14.2.3) | `updatePaintNode` | Performa terbaik | Kode lebih panjang |
+
+**Praktik terbaik:**
+
+- Nyalakan `ItemHasContents` **hanya** bila item menggambar.
+- Panggil basis di semua hook yang Anda override.
+- Jangan membaca `width()`/`height()` di konstruktor; nilainya belum ada. Pakai `componentComplete()` atau `geometryChange()`.
+- Mulailah dari komposisi QML; turun ke C++ bila ada alasan terukur.
+- Keamanan: area klik harus sama dengan yang terlihat. Area klik tak terlihat yang menutupi kontrol lain adalah celah *UI redressing*; samakan `contains()` dengan bentuk visual.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Anchor, state, atau tata letak aneh | Lupa memanggil basis di hook | Panggil `QQuickItem::...` pertama |
+| `update()` tak berefek | Item tanpa `ItemHasContents`; build debug Qt mencetak peringatan *Update called for a item without content* | `setFlag(ItemHasContents)` **\[dok\]** |
+| `width()` bernilai 0 di konstruktor | Nilai belum diisi QML | Pakai `componentComplete()` atau `geometryChange()` |
+| Bingung antara `parent` visual dan `QObject` | Dua hierarki berbeda | `setParentItem()` untuk visual, `setParent()` untuk kepemilikan |
+
+**Referensi:** [QQuickItem](https://doc.qt.io/qt-6/qquickitem.html) · [QQuickItem::updatePolish](https://doc.qt.io/qt-6/qquickitem.html#updatePolish) · [Visual Parent](https://doc.qt.io/qt-6/qtquick-visualcanvas-visualparent.html) · [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html)
+
+---
+
+### 14.2.2 `QQuickPaintedItem` dan batasannya
+
+*Kemudahan hari ini boleh dipakai, asal tahu harganya.*
+
+**Apa dan mengapa.** `QQuickPaintedItem` memungkinkan memakai API `QPainter` di Qt Quick. Qt menaruh sebuah persegi bertekstur di scene graph, `QPainter` menggambar ke tekstur itu, dan Anda hanya menulis `paint()` **\[dok\]**. Cocok untuk porting kode `QPainter`, ikon, atau grafik kecil yang jarang berubah.
+
+**Konsep dan filosofi.** Kuas dan kanvas: rasterisasi oleh CPU, lalu hasilnya diunggah ke GPU sebagai tekstur. Dokumentasi memperingatkan: *menggunakan API scene graph langsung selalu jauh lebih cepat* **\[dok\]**. Gambaran biayanya: item 1920 × 1080 berarti sekitar 8,3 MB piksel (dengan asumsi 4 byte per piksel) yang harus dirasterisasi dan diunggah **setiap kali** isinya berubah.
+
+**Sintaks inti** — `src/lingkaran.h`. Versi kurikulum (`LingkaranAsli`) berjalan, tetapi menggambar tepi hitam. Versi yang dikembangkan memenuhi latihan kurikulum (properti `warna` dengan `NOTIFY` dan `update()`):
+
+```cpp
+#pragma once
+#include <QQuickPaintedItem>
+#include <QPainter>
+#include <QColor>
+#include <QtQml/qqmlregistration.h>
+
+class Lingkaran : public QQuickPaintedItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QColor warna READ warna WRITE setWarna NOTIFY warnaChanged FINAL)
+public:
+    explicit Lingkaran(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent)
+    {
+        setAntialiasing(true);                    // antialiasing pada tekstur item
+    }
+
+    QColor warna() const { return m_warna; }
+    void setWarna(const QColor &c)
+    {
+        if (m_warna == c)
+            return;
+        m_warna = c;
+        emit warnaChanged();
+        update();                                 // minta paint() dipanggil lagi
+    }
+
+    void paint(QPainter *painter) override
+    {
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);               // tanpa garis tepi
+        painter->setBrush(m_warna);
+        painter->drawEllipse(boundingRect());
+    }
+
+signals:
+    void warnaChanged();
+
+private:
+    QColor m_warna = QColor(70, 130, 180);
+};
+```
+
+**Bedah kode, kata per kata:**
+
+- `QQuickPaintedItem` — turunan `QQuickItem` yang menyediakan tekstur untuk `QPainter`; satu-satunya fungsi virtual murninya adalah `paint()` **\[dok\]**.
+- `setAntialiasing(true)` — menyalakan antialiasing pada item; dokumentasi menyebutnya cara mengaktifkan hasil halus **\[dok\]**.
+- `Q_PROPERTY(QColor warna ... NOTIFY warnaChanged FINAL)` — properti warna yang dapat diikat di QML.
+- `update()` — menjadwalkan `paint()` ulang; **tanpa ini gambar tidak berubah**.
+- `paint(QPainter *painter)` — area lukis adalah 0,0 sampai `width()`,`height()`; dipanggil setelah item diisi `fillColor` **\[dok\]**.
+- `setRenderHint(QPainter::Antialiasing)` — tepi halus untuk gambar vektor.
+- `setPen(Qt::NoPen)` — pena bawaan `QPainter` berwarna hitam dan menggambar tepi; `NoPen` menghilangkannya.
+- `setBrush(m_warna)` — pengisi bentuk. `drawEllipse(boundingRect())` — elips yang memenuhi persegi item (lingkaran bila item persegi).
+
+Di QML:
+
+```qml
+Lingkaran { id: bulat; width: 100; height: 100; warna: 'steelblue' }
+// bulat.warna = 'tomato'  ->  setWarna()  ->  update()  ->  paint() satu kali
+```
+
+**Hasil uji \[uji, Qt 6.4.2, RHI OpenGL\]:**
+
+- Pusat lingkaran bernilai `steelblue`; sudut kotak (di luar lingkaran) putih.
+- Piksel tepi atas: versi kurikulum `#233e56` (gelap karena pena hitam), versi `NoPen` `#4a84b5`.
+- Satu perubahan warna memicu **satu** panggilan `paint()`; seratus kali `update()` beruntun juga hanya **satu** `paint()` (penggabungan).
+- Di backend *software* item ini tetap tergambar benar.
+- Di loop *threaded*, `paint()` berjalan di **thread render**, bukan thread GUI (lihat 14.2.5).
+
+**Batasan `QQuickPaintedItem`:**
+
+| Batasan | Penjelasan | Sumber |
+| --- | --- | --- |
+| Dua langkah | Rasterisasi, lalu unggah tekstur | **\[dok\]** |
+| Biaya sebanding luas item | Item besar yang sering berubah mahal | **\[dok\]** |
+| Render target | `Image` (bawaan, `QImage`); `FramebufferObject` baru berefek mulai Qt 6.9 dan hanya untuk OpenGL, sebelumnya diabaikan | **\[dok\]** |
+| Thread | `paint()` dipanggil di thread render saat GUI terblokir; hati-hati membuat `QObject`, memancarkan signal, memulai timer | **\[dok, uji\]** |
+| Ukuran tekstur | Ukuran item × devicePixelRatio, atau `textureSize` bila diatur | **\[dok\]** |
+| Area pembaruan | `update(const QRect &)` untuk area tertentu | **\[dok\]** |
+
+**Opsi lain untuk logika yang sama («gambar lingkaran berwarna»):**
+
+| Opsi | Kode kunci | Kapan | Catatan |
+| --- | --- | --- | --- |
+| `Rectangle` bundar | `Rectangle { radius: width / 2; color: 'steelblue' }` | **Hampir selalu cukup** untuk lingkaran biasa | Memakai node bawaan Qt yang sudah dioptimalkan |
+| `Shape` dan `ShapePath` | Modul Qt Quick Shapes | Jalur vektor, kurva | Tanpa C++ |
+| `Canvas` | API mirip canvas HTML5 di JavaScript | Gambar prosedural di QML | Lebih lambat; tak ramah C++ |
+| `QQuickPaintedItem` | Bagian ini | Porting `QPainter` | Biaya dua langkah |
+| Item berbasis node | 14.2.3 | Performa dan kontrol penuh | Kode lebih panjang |
+| `ShaderEffect` | Efek per piksel di QML | Efek visual | Lihat Modul 11.3 |
+
+**Praktik terbaik:**
+
+- Pakai `setPen(Qt::NoPen)` dan `setAntialiasing(true)` bila tidak menginginkan tepi bawaan dan ingin hasil halus.
+- Panggil `update()` **hanya** saat nilai benar-benar berubah (bandingkan dulu di setter).
+- Simpan sumber gambar mahal (`QPainterPath`, `QPixmap`) di item dan hanya **membacanya** di `paint()`.
+- Jangan melakukan I/O, alokasi besar, atau membuat `QObject` di `paint()`.
+- Hindari untuk item besar yang beranimasi; pindah ke node (14.2.3).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Tepi hitam yang tak diinginkan | Pena bawaan `QPainter` | `setPen(Qt::NoPen)` **\[uji\]** |
+| Gambar tak berubah saat properti berubah | Lupa `update()` | Panggil di setter |
+| Gambar buram di layar HiDPI | Ukuran tekstur tak sesuai | Atur `textureSize` atau `contentsScale` **\[dok\]** |
+| Lambat pada item besar | Unggah tekstur penuh setiap perubahan | Perkecil area, `update(QRect)`, atau pindah ke node |
+| Perilaku aneh dari objek dibuat di `paint()` | Afinitas thread render | Jangan membuat `QObject`, signal, timer di sana **\[dok\]** |
+
+**Referensi:** [QQuickPaintedItem](https://doc.qt.io/qt-6/qquickpainteditem.html) · [Qt Quick Scene Graph — Custom Items using QPainter](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [QPainter](https://doc.qt.io/qt-6/qpainter.html) · [ShaderEffect](https://doc.qt.io/qt-6/qml-qtquick-shadereffect.html)
+
+---
+
+### 14.2.3 `updatePaintNode` dan node (`QSGGeometryNode`, material)
+
+*Kendali penuh datang bersama tanggung jawab penuh. Itulah kekuatannya.*
+
+**Apa dan mengapa.** `updatePaintNode` adalah titik tempat item menyusun node scene graph secara langsung. Node **tidak punya kode menggambar** dan tidak ada fungsi `paint()` virtual di dalamnya; node hanya data yang dibaca renderer **\[dok\]**. Dengan `QSGGeometryNode` Anda menentukan **geometri** (titik-titik bentuk) dan **material** (cara mengisi bentuk itu). Pakai untuk performa tertinggi, bentuk khusus (grafik, mesh), dan isi yang sering berubah.
+
+**Konsep dan filosofi.** Anda menyusun *properti panggung*, renderer yang memainkannya. Scene graph bersifat *retained*: node bertahan antar frame, dan pada panggilan berikutnya Anda menerima node lama (`oldNode`) untuk diperbarui, bukan dibuat ulang. Aturan emas dari dokumentasi: **hanya gunakan kelas berawalan `QSG` di dalam `updatePaintNode`** **\[dok\]**. Item harus menyalakan `ItemHasContents` **\[dok\]**.
+
+```text
+ QQuickWindow
+   +-- (akar scene graph)
+         +-- node transform/opacity milik Qt untuk item Anda        (disederhanakan)
+               +-- QSGGeometryNode        <-- node yang Anda kembalikan
+                     +-- QSGGeometry              titik-titik (x, y)          [OwnsGeometry]
+                     +-- QSGFlatColorMaterial     warna rata                  [OwnsMaterial]
+```
+
+Ide bentuk lingkaran: tumpukan **irisan horizontal**. Tiap irisan punya dua titik (kiri dan kanan); `DrawTriangleStrip` menyambung irisan berurutan menjadi pita segitiga, sehingga hanya perlu 2 × (N+1) titik dan tanpa buffer indeks:
+
+```text
+ irisan 0:         *            v0 = v1 (puncak)
+                  / \
+ irisan 1:       *---*          v2 (kiri)  v3 (kanan)
+                /  |  \
+ irisan 2:     *---+---*        v4         v5          segitiga strip: (v0 v1 v2) (v1 v2 v3) (v2 v3 v4) ...
+               ...  sampai irisan N (dasar)
+```
+
+**Sintaks inti** — `src/lingkaran_geo.h` (tambahkan ke `SOURCES`):
+
+```cpp
+#pragma once
+#include <QQuickItem>
+#include <QSGGeometryNode>
+#include <QSGGeometry>
+#include <QSGFlatColorMaterial>
+#include <QColor>
+#include <cmath>
+#include <QtQml/qqmlregistration.h>
+
+class LingkaranGeo : public QQuickItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QColor warna READ warna WRITE setWarna NOTIFY warnaChanged FINAL)
+    Q_PROPERTY(int segmen READ segmen WRITE setSegmen NOTIFY segmenChanged FINAL)
+
+public:
+    explicit LingkaranGeo(QQuickItem *parent = nullptr) : QQuickItem(parent)
+    {
+        setFlag(ItemHasContents, true);               // WAJIB untuk item berbasis node
+    }
+
+    QColor warna() const { return m_warna; }
+    void setWarna(const QColor &c)
+    {
+        if (m_warna == c) return;
+        m_warna = c;
+        m_warnaKotor = true;
+        emit warnaChanged();
+        update();
+    }
+    int segmen() const { return m_segmen; }
+    void setSegmen(int n)
+    {
+        n = qBound(8, n, 256);                        // validasi: batasi beban dari QML
+        if (m_segmen == n) return;
+        m_segmen = n;
+        m_geometriKotor = true;
+        emit segmenChanged();
+        update();
+    }
+
+signals:
+    void warnaChanged();
+    void segmenChanged();
+
+protected:
+    void geometryChange(const QRectF &baru, const QRectF &lama) override
+    {
+        QQuickItem::geometryChange(baru, lama);
+        if (baru.size() != lama.size()) {
+            m_geometriKotor = true;
+            update();
+        }
+    }
+
+    QSGNode *updatePaintNode(QSGNode *lama, UpdatePaintNodeData *) override
+    {
+        auto *node = static_cast<QSGGeometryNode *>(lama);
+        if (!node) {                                  // panggilan pertama, atau node sudah dibuang
+            node = new QSGGeometryNode;
+            auto *geo = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 0);
+            geo->setDrawingMode(QSGGeometry::DrawTriangleStrip);   // DrawTriangleFan tidak didukung di Qt 6
+            node->setGeometry(geo);
+            node->setFlag(QSGNode::OwnsGeometry);
+            node->setMaterial(new QSGFlatColorMaterial);
+            node->setFlag(QSGNode::OwnsMaterial);
+            m_geometriKotor = m_warnaKotor = true;    // node baru: isi semuanya
+        }
+        if (m_geometriKotor) {
+            isiGeometri(node->geometry());
+            node->markDirty(QSGNode::DirtyGeometry);
+            m_geometriKotor = false;
+        }
+        if (m_warnaKotor) {
+            static_cast<QSGFlatColorMaterial *>(node->material())->setColor(m_warna);
+            node->markDirty(QSGNode::DirtyMaterial);
+            m_warnaKotor = false;
+        }
+        return node;
+    }
+
+private:
+    void isiGeometri(QSGGeometry *geo) const
+    {
+        const int baris = m_segmen + 1;               // jumlah irisan horizontal
+        geo->allocate(2 * baris);                     // 2 titik (kiri, kanan) per irisan
+        QSGGeometry::Point2D *v = geo->vertexDataAsPoint2D();
+        const qreal cx = width() / 2, cy = height() / 2;
+        const qreal rx = width() / 2, ry = height() / 2;
+        for (int k = 0; k < baris; ++k) {
+            const qreal fi = M_PI * k / m_segmen;     // 0 sampai pi, dari atas ke bawah
+            const qreal y = cy - ry * std::cos(fi);
+            const qreal w = rx * std::sin(fi);
+            v[2 * k].set(cx - w, y);
+            v[2 * k + 1].set(cx + w, y);
+        }
+    }
+
+    QColor m_warna = QColor(255, 99, 71);
+    int m_segmen = 48;
+    bool m_geometriKotor = true;
+    bool m_warnaKotor = true;
+};
+```
+
+**Bedah kode, kata per kata:**
+
+- `setFlag(ItemHasContents, true)` — memberi tahu scene graph bahwa item ini punya isi; **tanpa ini `updatePaintNode` tidak pernah dipanggil**.
+- `m_warnaKotor`, `m_geometriKotor` — penanda «bagian mana yang berubah». Ditulis di setter (GUI thread) dan dibaca di `updatePaintNode` (saat GUI terblokir), sehingga tidak butuh kunci.
+- `qBound(8, n, 256)` — membatasi jumlah segmen; properti dari QML tak boleh memicu alokasi sembarang besar.
+- `geometryChange(baru, lama)` — ukuran berubah berarti geometri harus dibangun ulang. Basis dipanggil dulu.
+- `QSGNode *updatePaintNode(QSGNode *lama, UpdatePaintNodeData *)` — `lama` adalah node dari panggilan sebelumnya, atau `nullptr`. Nilai kembalian adalah akar subtree Anda.
+- `static_cast<QSGGeometryNode *>(lama)` — aman karena kitalah yang membuat node itu.
+- `new QSGGeometryNode` — node yang memegang geometri dan material.
+- `new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 0)` — geometri dengan atribut bawaan *titik 2D* (x dan y), awalnya 0 titik.
+- `setDrawingMode(QSGGeometry::DrawTriangleStrip)` — cara titik dirangkai menjadi segitiga (pita).
+- `node->setGeometry(geo)` dan `setFlag(QSGNode::OwnsGeometry)` — pasang geometri dan serahkan kepemilikan ke node; tanpa flag, memori bocor atau Anda yang harus menghapus. Hal yang sama untuk `setMaterial` dan `OwnsMaterial` **\[dok\]**.
+- `QSGFlatColorMaterial` — material bawaan berwarna rata; warna lewat `setColor`.
+- `geo->allocate(2 * baris)` — mengatur ulang jumlah titik; data titik lama tidak valid setelahnya.
+- `vertexDataAsPoint2D()` — pointer ke larik `QSGGeometry::Point2D`; `.set(x, y)` mengisi satu titik.
+- `markDirty(QSGNode::DirtyGeometry)` / `DirtyMaterial` — memberi tahu renderer bahwa geometri atau material berubah.
+- `std::cos`, `std::sin` — titik pada kurva lingkaran (elips bila item tidak persegi).
+
+**Pemakaian di QML:**
+
+```qml
+LingkaranGeo { width: 100; height: 100; warna: 'tomato'; segmen: 48 }
+```
+
+**Hasil uji \[uji, Qt 6.4.2, RHI OpenGL threaded\]:**
+
+- Piksel pusat bernilai `#ff6347` (tomato) persis; sudut kotak putih.
+- Tanpa `ItemHasContents` (kelas `TanpaFlag`): `updatePaintNode` dipanggil **0 kali** dan tidak ada yang tergambar.
+- Satu perubahan warna: 1 panggilan `updatePaintNode` dan warna di layar menjadi hijau. Mengubah lebar 100 menjadi 60: 1 panggilan dan bentuk menyempit.
+- Node dibuat **sekali** selama hidup, dan tetap sama setelah item disembunyikan lalu ditampilkan. Namun bila scene graph tak persisten (`setPersistentSceneGraph(false)` lalu jendela `hide()` dan `show()`), node dibuat **ulang** dan `lama` bernilai `nullptr` lagi: tangani `nullptr` pada setiap panggilan.
+- Backend *software* (`QT_QUICK_BACKEND=software`): `updatePaintNode` tetap dipanggil, tetapi node geometri kustom **tidak tergambar** (pusat tetap putih). Item `QQuickPaintedItem` tetap tergambar. Uji item berbasis node di backend RHI.
+
+**Jebakan besar: `DrawTriangleFan` tidak didukung di Qt 6.** Kode lingkaran gaya Qt 5 memakai kipas segitiga. Dokumentasi menyatakan mode itu tidak didukung lagi; pada uji saya dengan `DrawTriangleFan` **tidak ada yang tergambar dan tidak ada pesan galat** **\[dok, uji\]**. Pakai `DrawTriangleStrip` (di atas) atau `DrawTriangles` dengan buffer indeks.
+
+**Opsi lain untuk logika yang sama:**
+
+`DrawTriangles` dengan buffer indeks (diuji; hasil gambar sama persis):
+
+```cpp
+void isiGeometriIndeks(QSGGeometry *geo) const
+{
+    geo->setDrawingMode(QSGGeometry::DrawTriangles);
+    geo->allocate(m_segmen + 1, 3 * m_segmen);      // titik: pusat + tepi; indeks: 3 per segitiga
+    QSGGeometry::Point2D *v = geo->vertexDataAsPoint2D();
+    quint16 *idx = geo->indexDataAsUShort();
+    const qreal cx = width() / 2, cy = height() / 2;
+    v[0].set(cx, cy);                               // titik 0 = pusat
+    for (int k = 0; k < m_segmen; ++k) {
+        const qreal a = 2 * M_PI * k / m_segmen;
+        v[1 + k].set(cx + cx * std::cos(a), cy + cy * std::sin(a));
+        idx[3 * k]     = 0;                         // segitiga: pusat,
+        idx[3 * k + 1] = quint16(1 + k);            // titik tepi ke-k,
+        idx[3 * k + 2] = quint16(1 + (k + 1) % m_segmen);   // titik tepi berikutnya
+    }
+}
+```
+
+Node konvenien untuk persegi berwarna (diuji, pusat merah):
+
+```cpp
+QSGNode *updatePaintNode(QSGNode *lama, UpdatePaintNodeData *) override
+{
+    auto *n = static_cast<QSGSimpleRectNode *>(lama);
+    if (!n) {
+        n = new QSGSimpleRectNode;
+        n->setColor(Qt::red);
+    }
+    n->setRect(boundingRect());
+    return n;
+}
+```
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| Strip irisan (utama) | Bentuk simetris sederhana | Tanpa buffer indeks |
+| `DrawTriangles` + indeks | Mesh umum | Diuji; lebih fleksibel |
+| `DrawTriangleFan` | **Jangan dipakai** | Tidak didukung di Qt 6 **\[dok, uji\]** |
+| `QSGSimpleRectNode` | Persegi berwarna | Node konvenien **\[uji\]** |
+| `QSGSimpleTextureNode` | Gambar atau tekstur | **\[dok\]** |
+| `QSGVertexColorMaterial` | Warna berbeda per titik (gradien) | **\[dok, belum diuji lokal\]** |
+| `QSGMaterial` dan `QSGMaterialShader` | Efek khusus | Shader `.qsb`, bahan Modul 11.3 |
+| `QSGRenderNode` | Perintah grafis langsung (QRhi, OpenGL, Vulkan, Metal) | Integrasi 3D **\[dok\]** |
+| `ShaderEffect` | Efek per piksel tanpa C++ | **\[dok\]** |
+
+**Praktik terbaik:**
+
+- Tangani `lama == nullptr` pada **setiap** panggilan, bukan hanya yang pertama **\[uji\]**.
+- Pisahkan **state item** (properti, dimiliki thread GUI) dari **state node**; di `updatePaintNode` hanya *salin* dari yang pertama ke yang kedua.
+- Panggil `markDirty` yang sesuai untuk setiap perubahan; jangan mengandalkan perilaku kebetulan (lihat jebakan di bawah).
+- Beri `OwnsGeometry` dan `OwnsMaterial`; jangan `delete` node yang Anda kembalikan, scene graph yang mengurusnya **\[dok\]**.
+- Bangun ulang geometri hanya bila perlu (flag kotor); validasi jumlah titik yang ditentukan dari luar.
+- Uji di backend RHI **dan** di render loop `basic` maupun `threaded` (14.2.5).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `updatePaintNode` tak pernah dipanggil, tak tergambar | Lupa `ItemHasContents` | `setFlag(ItemHasContents, true)` **\[uji\]** |
+| Bentuk lama tetap tampil setelah geometri berubah | Lupa `markDirty(DirtyGeometry)` | Tandai kotor; catatan: perubahan warna tanpa `markDirty` kebetulan tampak berhasil, jadi bug ini tersembunyi **\[uji\]** |
+| Tak ada yang tergambar, tanpa pesan galat | `DrawTriangleFan` | Pakai strip atau `DrawTriangles` + indeks **\[dok, uji\]** |
+| Node kustom tak tampil di backend software | Adaptasi software tak mendukung node geometri kustom | Uji dan targetkan RHI **\[uji\]** |
+| Bentuk tak mengikuti ukuran baru | Geometri tak dibangun ulang | `geometryChange` atau bandingkan ukuran terakhir **\[uji\]** |
+| Crash saat `lama` bernilai `nullptr` | Mengasumsikan node selalu ada | Buat node bila `lama == nullptr` **\[uji\]** |
+| Memori bocor | Lupa `OwnsGeometry`/`OwnsMaterial` | Set flag kepemilikan **\[dok\]** |
+
+**Referensi:** [QQuickItem::updatePaintNode](https://doc.qt.io/qt-6/qquickitem.html#updatePaintNode) · [QSGGeometryNode](https://doc.qt.io/qt-6/qsggeometrynode.html) · [QSGGeometry](https://doc.qt.io/qt-6/qsggeometry.html) · [QSGNode](https://doc.qt.io/qt-6/qsgnode.html) · [QSGFlatColorMaterial](https://doc.qt.io/qt-6/qsgflatcolormaterial.html) · [QSGSimpleRectNode](https://doc.qt.io/qt-6/qsgsimplerectnode.html) · [Scene Graph - Custom Geometry](https://doc.qt.io/qt-6/qtquick-scenegraph-customgeometry-example.html) · [Scene Graph Adaptations](https://doc.qt.io/qt-6/qtquick-visualcanvas-adaptations.html)
+
+---
+
+### 14.2.4 Properti dan `update()`
+
+*Perubahan yang dikelola rapi tidak terasa. Itulah kualitasnya.*
+
+**Apa dan mengapa.** Properti hidup di sisi item (thread GUI); node hidup di sisi scene graph. `update()` adalah jembatan: ia **menjadwalkan** sinkronisasi pada frame berikutnya, bukan menggambar saat itu juga. Polanya: setter menyimpan nilai, menandai bagian yang kotor, memancarkan `NOTIFY`, lalu memanggil `update()`; renderer memanggil `updatePaintNode` **sekali** per frame.
+
+**Konsep dan filosofi.** *Penggabungan* (coalescing): `update()` hanya mengangkat bendera, bukan perintah gambar. Seratus `update()` beruntun menghasilkan satu sinkronisasi **\[uji\]**. Karena itu aman memanggil `update()` di setiap setter; yang mahal adalah pekerjaan di `updatePaintNode`, bukan pemanggilan `update()`.
+
+**Hasil uji \[uji, RHI OpenGL\]:** 1 perubahan warna → 1 `updatePaintNode`; 100 × `update()` → **1** `updatePaintNode`; `setWidth` → 1 `updatePaintNode`; `QQuickPaintedItem`: 100 × `update()` → 1 `paint()`.
+
+| Perubahan | Di setter | Di `updatePaintNode` |
+| --- | --- | --- |
+| `warna` | `m_warnaKotor = true; update();` | `setColor(...)` + `markDirty(DirtyMaterial)` |
+| `segmen` (bentuk) | `m_geometriKotor = true; update();` | bangun ulang + `markDirty(DirtyGeometry)` |
+| Ukuran item | di `geometryChange`: kotor + `update()` | sama dengan di atas |
+| `x`, `y`, `rotation`, `scale`, `opacity`, `visible` | tidak ada | tidak ada: ditangani Qt lewat node transform dan opacity di atas node Anda |
+
+```text
+ setWarna()/setSegmen()/resize --> tandai kotor + update()      (GUI thread; boleh berkali-kali)
+                |
+                v   frame berikutnya, fase sinkronisasi
+ updatePaintNode(lama):
+     node baru?       --> buat node, geometry, material
+     geometri kotor?  --> isiGeometri() + markDirty(DirtyGeometry)
+     warna kotor?     --> setColor()    + markDirty(DirtyMaterial)
+     return node
+```
+
+**`updatePolish` (opsional) \[dok, belum diuji lokal\].** Bila Anda perlu menghitung sesuatu di **GUI thread tepat sebelum sinkronisasi** (mis. tata letak teks), panggil `polish()` di setter lalu override `updatePolish()`:
+
+```cpp
+void setTeks(const QString &t) { m_teks = t; polish(); }              // jadwalkan polish
+void updatePolish() override { m_tataLetak = hitungTataLetak(); update(); }   // GUI thread, sebelum sinkronisasi
+```
+
+**Opsi lain untuk logika yang sama:**
+
+| Pendekatan | Kode kunci | Kapan | Catatan |
+| --- | --- | --- | --- |
+| Flag kotor per jenis (di atas) | `m_warnaKotor`, `m_geometriKotor` | Geometri mahal dibangun | Presisi; sedikit kode tambahan |
+| Bangun ulang semuanya tiap sinkronisasi | `isiGeometri()` tanpa flag | Geometri murah (puluhan titik) | Paling sederhana; boros bila besar |
+| Bandingkan ukuran terakhir | simpan `m_ukuranTerakhir`, bangun ulang bila `size()` berubah | Tanpa override `geometryChange` | Bekerja karena Qt memanggil `updatePaintNode` setelah resize **\[uji\]** |
+| Hubungkan `NOTIFY` ke `update()` | `connect(this, &X::warnaChanged, this, &QQuickItem::update)` | Banyak properti | **\[belum diuji lokal\]** |
+| Properti bindable (14.1.7) | `Q_OBJECT_BINDABLE_PROPERTY` | Properti turunan otomatis | Signal terpancar otomatis |
+
+**Praktik terbaik:**
+
+- Satu setter, satu `update()`; bandingkan nilai lama dahulu agar tidak menjadwalkan sia-sia.
+- Tandai kotor **granular** (warna terpisah dari geometri) agar pekerjaan mahal hanya berjalan bila perlu.
+- Jangan memanggil `update()` dari dalam `updatePaintNode`: fungsi itu berjalan di thread render dan menjadwalkan frame lagi.
+- Validasi di setter (di sini `qBound`).
+- Untuk animasi, animasikan **properti** dan biarkan setter memanggil `update()`.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Tak berubah di layar | Lupa `update()` | Panggil di setter |
+| Sebagian berubah (warna ya, bentuk tidak) | Flag atau `markDirty` tidak lengkap | Periksa setiap jalur **\[uji\]** |
+| Bentuk lama setelah resize | Ukuran tak ditangani | `geometryChange` atau bandingkan ukuran **\[uji\]** |
+| CPU tinggi tanpa alasan | `update()` dalam loop atau dari `updatePaintNode` | Hapus pemanggilan itu |
+| Banyak alokasi tiap frame | Membuat node baru setiap kali | Pakai `lama` dan perbarui di tempat |
+
+**Referensi:** [QQuickItem](https://doc.qt.io/qt-6/qquickitem.html) · [QQuickItem::updatePolish](https://doc.qt.io/qt-6/qquickitem.html#updatePolish) · [Qt Quick Scene Graph — render loop](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [QSGNode](https://doc.qt.io/qt-6/qsgnode.html)
+
+---
+
+### 14.2.5 Aturan thread render
+
+*Kode yang benar di semua thread adalah kode yang tahan lama.*
+
+**Apa dan mengapa.** Pada render loop *threaded*, rendering berjalan di thread tersendiri sementara thread GUI menyiapkan frame berikutnya. Dua dunia itu hanya bertemu di **fase sinkronisasi**: GUI thread diblokir sementara `updatePaintNode` menyalin state item ke node **\[dok\]**. Memahami aturan ini mencegah crash yang hanya muncul di mesin tertentu.
+
+**Konsep dan filosofi.** Anggap ada dua ruangan yang dipisah dinding; pintu hanya terbuka saat sinkronisasi. Dokumentasi menegaskan: *tulislah kode seolah-olah memakai renderer threaded, bahkan bila loop yang aktif adalah basic*, karena kode yang hanya benar di satu thread tidak portabel **\[dok\]**.
+
+**Hasil uji: di thread mana kode saya berjalan? \[uji, Qt 6.4.2\]**
+
+| Konfigurasi | `updatePaintNode` dan `paint()` | `QObject` yang dibuat di dalamnya |
+| --- | --- | --- |
+| RHI OpenGL, loop *threaded* | **Thread render** | Berafinitas thread render |
+| RHI OpenGL, `QSG_RENDER_LOOP=basic` | Thread GUI | Berafinitas thread GUI |
+| Backend *software* | Thread GUI | Berafinitas thread GUI |
+
+Alat ukurnya (sementara, hapus setelah belajar):
+
+```cpp
+const bool diGui = (QThread::currentThread() == qApp->thread());
+qInfo() << "updatePaintNode di thread GUI?" << diGui;
+{ QObject probe; qInfo() << "afinitas QObject = GUI?" << (probe.thread() == qApp->thread()); }
+```
+
+Bukti bahwa pengujian di loop `basic` saja **menyesatkan**: semua baris di atas bernilai «GUI» di sana, sehingga bug thread tak terlihat.
+
+```text
+ GUI thread                                 Render thread
+ ----------                                 -------------
+ setWarna(), setSegmen(), properti          (tidak boleh disentuh dari sini)
+ update()  -------------------------->     mulai frame
+ updatePolish()
+ [DIBLOKIR] ====== sinkronisasi ======>    updatePaintNode(): BACA state item, TULIS node QSG
+ [dilepas]  <=============================
+ event, animasi                             preprocess() -> render -> swap
+```
+
+**Aturan praktis:**
+
+| Boleh | Tidak boleh |
+| --- | --- |
+| Membaca properti dan state item di `updatePaintNode` (GUI terblokir) **\[dok\]** | Membuat `QObject`, memancarkan signal, atau memulai timer di `updatePaintNode`/`paint()`: afinitasnya thread render **\[dok, uji\]** |
+| Membuat dan mengubah node berawalan `QSG` di `updatePaintNode` **\[dok\]** | Memakai kelas yang hanya aman di thread GUI di dalam `updatePaintNode`/`paint()` |
+| **Menyalin** data ke node, lalu node dipakai sendiri di thread render | Menyimpan pointer node di item lalu mengubahnya dari thread GUI (balapan data) |
+| `QPainter` pada tekstur yang disediakan di `paint()` | Menyentuh item dari callback render lain, mis. `QSGNode::preprocess()` **\[dok\]** |
+| Membaca state yang tidak berubah selama sinkronisasi | Memanggil `update()` dari `updatePaintNode` |
+
+**Berbicara ke thread GUI dari thread render.** Gunakan sambungan *queued* (`Qt::QueuedConnection`) atau `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`; untuk menjalankan kode di thread render dari sisi GUI, `QQuickWindow::scheduleRenderJob()` **\[dok, belum diuji lokal\]**. Sumber GPU yang tidak dikelola node dilepas di `releaseResources()` atau slot `invalidateSceneGraph()` (dipanggil di thread render saat GUI terblokir) **\[dok\]**.
+
+**Opsi lain dan pengaman:**
+
+| Praktik | Cara | Catatan |
+| --- | --- | --- |
+| Uji dua loop | `QSG_RENDER_LOOP=threaded` lalu `basic` | Bug thread hanya tampak di *threaded* |
+| Cek loop yang aktif | `QSG_INFO=1` atau kategori `qt.scenegraph.general` | **\[dok, uji\]** |
+| Deteksi balapan data | Bangun varian dengan ThreadSanitizer (`-fsanitize=thread`) di CI | **\[belum diuji lokal\]** |
+| Data bersama sedikit | Salin ke struct sederhana, jangan bagi objek hidup | Mudah dipikirkan dan diuji |
+
+**Praktik terbaik:**
+
+- Satu arah: **item → node**, hanya di `updatePaintNode`.
+- Jadikan data yang dibagi bernilai (struct sederhana, salinan), bukan pointer ke objek hidup.
+- Jangan menaruh logika yang butuh thread GUI di `paint()` atau `updatePaintNode`.
+- Uji di loop *threaded* dan *basic*.
+- Keamanan: balapan data adalah *undefined behavior*; ia sering tampak «jarang crash» tetapi dapat dieksploitasi. Perlakukan aturan thread sebagai batas keamanan, bukan saran gaya.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Crash acak di mesin tertentu | Menyentuh item dari thread render | Salin dulu saat sinkronisasi |
+| Timer atau signal «mati» | Dibuat di `paint()`/`updatePaintNode` (afinitas render) | Buat di thread GUI **\[dok, uji\]** |
+| Bug hilang saat debug | Loop `basic` menyembunyikan masalah | Uji di *threaded* **\[uji\]** |
+| Frame terus menerus tanpa henti | `update()` dari `updatePaintNode` | Hapus |
+
+**Referensi:** [Qt Quick Scene Graph — Threaded Render Loop](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [QQuickItem::updatePaintNode](https://doc.qt.io/qt-6/qquickitem.html#updatePaintNode) · [QQuickWindow](https://doc.qt.io/qt-6/qquickwindow.html) · [Scene Graph Default Renderer](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph-renderer.html)
+
+---
+
+### 14.2.6 Input pada item kustom
+
+*Item yang terlihat bagus namun tak merespons baru separuh jadi.*
+
+**Apa dan mengapa.** Item kustom tidak otomatis menerima input. Anda memilih tombol mouse yang diterima, bentuk area klik (`contains()`), serta event hover dan keyboard. Dengan begitu tombol **bundar** hanya bereaksi di dalam lingkaran, bukan di seluruh kotaknya.
+
+**Konsep dan filosofi.** Input adalah percakapan tiga langkah: **terima** (flag dan `setAccepted...`), **putuskan** (`contains()` dan logika), **tanggapi** (`accept()` dan signal). Dua nilai bawaan yang sering menjebak: `QQuickItem` bawaan **tidak menerima tombol mouse apa pun**, dan hit-test bawaannya berbentuk **kotak**.
+
+**Sintaks inti** — berkas lengkap `src/tombol_bulat.h` (bagian hook dari 14.2.1 digabung dengan input):
+
+```cpp
+#pragma once
+#include <QQuickItem>
+#include <QMouseEvent>
+#include <QHoverEvent>
+#include <QKeyEvent>
+#include <QStringList>
+#include <QtQml/qqmlregistration.h>
+
+class TombolBulat : public QQuickItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool tertekan READ tertekan NOTIFY tertekanChanged FINAL)
+    Q_PROPERTY(bool melayang READ melayang NOTIFY melayangChanged FINAL)
+
+public:
+    explicit TombolBulat(QQuickItem *parent = nullptr) : QQuickItem(parent)
+    {
+        setAcceptedMouseButtons(Qt::LeftButton);     // bawaan: TIDAK menerima tombol apa pun
+        setAcceptHoverEvents(true);                  // agar hoverEnter/hoverLeave datang
+        setActiveFocusOnTab(true);                   // bisa difokus dengan Tab
+        setImplicitSize(48, 48);
+    }
+
+    bool tertekan() const { return m_tertekan; }
+    bool melayang() const { return m_melayang; }
+    QStringList riwayat() const { return m_riwayat; }
+
+    bool contains(const QPointF &titik) const override       // hit-test berbentuk lingkaran
+    {
+        const QPointF pusat(width() / 2, height() / 2);
+        const qreal r = qMin(width(), height()) / 2;
+        const QPointF d = titik - pusat;
+        return d.x() * d.x() + d.y() * d.y() <= r * r;
+    }
+
+signals:
+    void diklik();
+    void tertekanChanged();
+    void melayangChanged();
+
+protected:
+    void componentComplete() override
+    {
+        QQuickItem::componentComplete();
+        m_riwayat << QStringLiteral("componentComplete");
+    }
+    void itemChange(ItemChange perubahan, const ItemChangeData &data) override
+    {
+        QQuickItem::itemChange(perubahan, data);
+        if (perubahan == ItemSceneChange)
+            m_riwayat << (data.window ? QStringLiteral("ItemSceneChange: masuk window")
+                                      : QStringLiteral("ItemSceneChange: keluar window"));
+        else if (perubahan == ItemVisibleHasChanged)
+            m_riwayat << (data.boolValue ? QStringLiteral("visible=true") : QStringLiteral("visible=false"));
+    }
+
+    void mousePressEvent(QMouseEvent *e) override { setTertekan(true); e->accept(); }
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        const bool klik = m_tertekan && contains(e->position());   // lepas masih di dalam lingkaran?
+        setTertekan(false);
+        if (klik)
+            emit diklik();
+        e->accept();
+    }
+    void mouseUngrabEvent() override { setTertekan(false); }       // grab hilang: batalkan
+    void hoverEnterEvent(QHoverEvent *) override { setMelayang(true); }
+    void hoverLeaveEvent(QHoverEvent *) override { setMelayang(false); }
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (e->key() == Qt::Key_Space || e->key() == Qt::Key_Return) {
+            emit diklik();
+            e->accept();
+        } else {
+            QQuickItem::keyPressEvent(e);                          // biarkan yang lain lewat
+        }
+    }
+
+private:
+    void setTertekan(bool v) { if (m_tertekan == v) return; m_tertekan = v; emit tertekanChanged(); }
+    void setMelayang(bool v) { if (m_melayang == v) return; m_melayang = v; emit melayangChanged(); }
+    QStringList m_riwayat;
+    bool m_tertekan = false;
+    bool m_melayang = false;
+};
+```
+
+**Bedah kode, kata per kata:**
+
+- `setAcceptedMouseButtons(Qt::LeftButton)` — hanya tombol kiri yang diterima. Nilai bawaan `QQuickItem` adalah tidak ada, sehingga **tanpa baris ini tak satu klik pun datang** **\[uji\]**.
+- `setAcceptHoverEvents(true)` — menyalakan event hover (tanpa menekan tombol).
+- `setActiveFocusOnTab(true)` — item dapat menerima fokus lewat Tab.
+- `contains(const QPointF &titik)` — menjawab «apakah titik ini milik saya?». Koordinat dalam sistem item. Rumus lingkaran: jarak kuadrat ke pusat ≤ jari-jari kuadrat.
+- `mousePressEvent` / `mouseReleaseEvent` — tekan dan lepas. `e->position()` adalah posisi (`QPointF`) di Qt 6; `pos()` sudah usang. `e->accept()` berarti «saya yang menangani».
+- Klik sah hanya bila tekan **dan** lepas terjadi di dalam lingkaran (`m_tertekan && contains(...)`).
+- `mouseUngrabEvent()` — dipanggil bila item kehilangan grab mouse; batalkan keadaan «tertekan» agar tidak menggantung.
+- `hoverEnterEvent` / `hoverLeaveEvent` — kursor masuk dan keluar.
+- `keyPressEvent` — menangani Spasi dan Enter; tombol lain diteruskan ke basis agar bisa dipakai pihak lain. Item perlu fokus (`forceActiveFocus()` atau Tab).
+
+**Hasil uji \[uji, RHI OpenGL, pakai `QTest`\]:**
+
+- Klik di pusat lingkaran → `diklik` terpancar satu kali.
+- Klik di **sudut kotak** (di dalam persegi, di luar lingkaran) → **tidak** terpancar, berkat `contains()`.
+- Kelas `TombolLupa` (menyetel `setAcceptedMouseButtons(Qt::NoButton)`) → klik di pusat pun tak terdeteksi.
+- `QTest::mouseMove` ke dalam lingkaran → `melayang` benar; ke luar → salah.
+- `forceActiveFocus()` lalu `QTest::keyClick(Qt::Key_Space)` → `diklik` terpancar.
+
+Event lain yang dapat Anda tangani dengan pola yang sama **\[dok\]**: `mouseMoveEvent`, `mouseDoubleClickEvent`, `hoverMoveEvent`, `touchEvent`, `wheelEvent`, `keyReleaseEvent`, `focusInEvent`/`focusOutEvent`, `dragEnterEvent`.
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Contoh | Kapan | Catatan |
+| --- | --- | --- | --- |
+| `MouseArea` di QML | `Rectangle { MouseArea { onClicked: ... } }` | Kebanyakan kasus | Hit-test berbentuk persegi |
+| Pointer handler di QML | `TapHandler`, `HoverHandler`, `DragHandler` | Input modern dan multi-sentuh | Tanpa C++ |
+| Subclass `QQuickItem` (bagian ini) | Event handler dan `contains()` di C++ | Hit-test bentuk khusus; logika input di C++ | Anda mengelola grab, `accept()`, fokus |
+| Gabungan | Visual QML ditambah item C++ penampung input | Visual sederhana, input khusus | Pisahkan tanggung jawab |
+
+**Praktik terbaik:**
+
+- Setel `setAcceptedMouseButtons` dan flag hover/fokus **secara eksplisit** di konstruktor.
+- Samakan `contains()` dengan bentuk visual. Area klik yang tak terlihat adalah celah *UI redressing* (klik dibajak).
+- `accept()` hanya bila benar-benar menangani; `ignore()` (atau panggil basis) bila tidak, agar event sampai ke item lain.
+- Batalkan state sementara di `mouseUngrabEvent`.
+- Aksesibilitas: item kustom tidak otomatis aksesibel; beri `Accessible.role` dan `Accessible.name` di QML **\[dok, belum diuji lokal\]**.
+- Uji input dengan `QTest` (lihat 14.2.0), termasuk klik di luar bentuk.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Tak ada klik sama sekali | `acceptedMouseButtons` bawaan kosong | `setAcceptedMouseButtons(Qt::LeftButton)` **\[uji\]** |
+| Klik di sudut kotak tetap terdeteksi | `contains()` bawaan berbentuk kotak | Override `contains()` **\[uji\]** |
+| Hover tak bekerja | Lupa `setAcceptHoverEvents(true)` | Aktifkan di konstruktor |
+| Tombol keyboard tak datang | Item belum fokus | `forceActiveFocus()` atau `setActiveFocusOnTab(true)` **\[uji\]** |
+| Status «tertekan» menggantung | Grab hilang tanpa penanganan | Override `mouseUngrabEvent` |
+| Item di bawah tak menerima event | Selalu `accept()` | `ignore()` bila tak menangani |
+
+**Referensi:** [QQuickItem](https://doc.qt.io/qt-6/qquickitem.html) · [QQuickWindow](https://doc.qt.io/qt-6/qquickwindow.html) · [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html)
+
+---
+
+### 14.2.7 Peta keputusan item visual *(TAMBAHAN)*
+
+*Pilih alat paling sederhana yang masih memenuhi kebutuhan.*
+
+**Apa dan mengapa.** Sintesis modul ini: dari semua cara menampilkan sesuatu yang kustom, mana yang dipilih? Aturan emasnya: **mulai dari yang paling sederhana**, naik hanya bila ada alasan terukur. Peta ini dipakai lagi di Modul 14.7.
+
+```text
+ Perlu menampilkan sesuatu yang kustom?
+ |
+ +-- Bisa dengan item bawaan (Rectangle bundar, Shape, Image, Text)? ---> PAKAI ITU (tanpa C++)
+ |
+ +-- Cukup efek per piksel pada item atau gambar yang ada? ------------> ShaderEffect (QML)             [Modul 11.3]
+ |
+ +-- Porting kode QPainter, atau gambar kecil jarang berubah? ---------> QQuickPaintedItem               [14.2.2]
+ |
+ +-- Bentuk atau mesh sendiri, sering berubah, perlu performa? --------> QQuickItem + QSGGeometryNode     [14.2.3]
+ |       +-- cukup persegi atau tekstur? --------------------------------> QSGSimpleRectNode / QSGSimpleTextureNode
+ |       +-- butuh shader sendiri? --------------------------------------> QSGMaterial + shader .qsb         [Modul 11.3]
+ |
+ +-- Perlu perintah grafis langsung (QRhi, 3D) dalam urutan scene? ----> QSGRenderNode                     [dok]
+ +-- Render 3D sendiri ke tekstur lalu ditempel? ----------------------> node tekstur (OpenGL: QQuickFramebufferObject) [dok]
+ +-- Hanya perilaku atau input, tanpa gambar? -------------------------> QQuickItem tanpa ItemHasContents  [14.2.1, 14.2.6]
+```
+
+| Opsi | Performa | Terlihat di backend software? | Kompleksitas |
+| --- | --- | --- | --- |
+| Item bawaan | Baik (dioptimalkan Qt) | Ya | Rendah |
+| `QQuickPaintedItem` | Sedang: rasterisasi lalu unggah **\[dok\]** | Ya **\[uji\]** | Rendah |
+| `QSGGeometryNode` | Tinggi **\[dok\]** | **Tidak** untuk node kustom **\[uji\]** | Sedang sampai tinggi |
+| `ShaderEffect`, `QSGRenderNode`, node tekstur | Bergantung implementasi | Belum diuji | Sedang sampai tinggi |
+
+---
+
+## Penutup Modul 14.2
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| `QQuickItem` | Basis semua tipe visual Qt Quick; «sutradara» yang tidak menggambar sendiri |
+| `QQuickPaintedItem` | Item yang menggambar lewat `QPainter` ke tekstur |
+| Scene graph | Pohon node yang tersimpan antar frame dan dirender renderer |
+| Node | Simpul scene graph; berisi data, tanpa kode menggambar |
+| `QSGGeometryNode` | Node yang menggabungkan geometri dan material |
+| Geometri (`QSGGeometry`) | Titik-titik (dan indeks) pembentuk bentuk |
+| Material | Cara mengisi bentuk (warna rata, tekstur, shader) |
+| Draw mode | Cara titik dirangkai: `DrawTriangles`, `DrawTriangleStrip`, `DrawLineStrip`, dan lain-lain |
+| Buffer indeks | Daftar urutan titik untuk membentuk segitiga tanpa menggandakan titik |
+| `markDirty` / dirty state | Penanda bagian node yang berubah agar renderer memperbaruinya |
+| `oldNode` | Node hasil panggilan `updatePaintNode` sebelumnya, atau `nullptr` |
+| `ItemHasContents` | Flag yang menyatakan item punya isi visual |
+| Fase sinkronisasi | Saat GUI thread diblokir dan state item disalin ke scene graph |
+| Render loop (*basic*, *threaded*) | Pola penjadwalan frame: satu thread atau thread render terpisah |
+| Afinitas thread | Thread yang «memiliki» sebuah `QObject` (tempat signal-slot-nya diproses) |
+| `update()` | Menjadwalkan sinkronisasi frame berikutnya (bukan menggambar langsung) |
+| `updatePolish()` | Hook GUI thread sebelum sinkronisasi untuk tata letak akhir |
+| Hit-test (`contains`) | Penentuan apakah suatu titik milik item |
+| Grab mouse | Item yang menerima semua event mouse sampai tombol dilepas |
+| RHI | Lapisan abstraksi grafis Qt (OpenGL, Vulkan, Metal, D3D) di bawah scene graph |
+| Backend software | Adaptasi scene graph tanpa GPU; tidak mendukung node geometri kustom |
+
+### Latihan 15 menit (dari kurikulum)
+
+**Tugas.** Tambahkan properti `warna` ke `Lingkaran` dengan `NOTIFY` dan panggil `update()` saat berubah.
+
+1. Salin `src/lingkaran.h` dari 14.2.2 (sudah memuat `warna`, `NOTIFY`, dan `update()`) dan daftarkan di `SOURCES`.
+2. Ganti `Main.qml` dengan kode berikut:
+
+```qml
+import QtQuick
+import Lab14
+
+Window {
+    width: 240; height: 160; visible: true
+    property bool merah: false
+
+    Lingkaran { id: bulat; x: 20; y: 20; width: 100; height: 100; warna: 'steelblue' }
+    MouseArea {
+        anchors.fill: parent
+        onClicked: { merah = !merah; bulat.warna = merah ? 'tomato' : 'steelblue' }
+    }
+}
+```
+
+3. Jalankan: `cmake --build build && ./build/lab14`. Klik jendela: warna bergantian tanpa Anda memanggil `paint()` sendiri.
+4. Verifikasi otomatis: uji piksel di 14.2.0 (pusat `steelblue`, lalu `tomato` setelah `setWarna`).
+
+**Tantangan opsional:**
+
+- Ubah `LingkaranGeo` agar warna per titik memakai `QSGVertexColorMaterial` dan `QSGGeometry::defaultAttributes_ColoredPoint2D()` (gradien dari pusat ke tepi).
+- Tambahkan garis tepi dengan node anak berisi `DrawLineStrip`.
+- Tulis uji piksel untuk kedua kelas dan jalankan di CI dengan Xvfb.
+
+### Cek pemahaman, dengan jawaban
+
+1. **Mengapa `QQuickPaintedItem` lebih lambat daripada node scene graph?** Ia dua langkah: CPU merasterisasi ke gambar (tekstur), lalu hasilnya diunggah ke GPU **setiap** perubahan, dengan biaya sebanding luas item. Node hanya mengirim data geometri kecil sekali, dan renderer menggambarnya langsung **\[dok\]**.
+2. **Mengapa aman membaca properti item di `updatePaintNode`?** Karena GUI thread diblokir selama sinkronisasi **\[dok\]**. Yang tidak aman adalah membuat `QObject`, memancarkan signal, atau menyentuh item dari callback render lain.
+3. **Apa akibat lupa `ItemHasContents`?** `updatePaintNode` tak pernah dipanggil dan tak ada yang tergambar; `update()` diabaikan **\[uji, dok\]**.
+4. **Mengapa `DrawTriangleFan` tak boleh dipakai di Qt 6?** Tidak didukung lagi; hasilnya tidak ada gambar dan tidak ada galat **\[dok, uji\]**. Pakai strip atau `DrawTriangles` dengan indeks.
+5. **Kapan `oldNode` bernilai `nullptr` selain panggilan pertama?** Saat scene graph dibuang dan dibuat ulang, mis. jendela disembunyikan dengan scene graph tak persisten **\[uji\]**.
+6. **Mengapa klik di sudut kotak terdeteksi pada tombol bundar, dan solusinya?** Hit-test bawaan berbentuk kotak; override `contains()` **\[uji\]**.
+7. **Mengapa menguji item berbasis node hanya di backend software menyesatkan?** Node geometri kustom tidak tergambar di sana **\[uji\]**; uji di RHI.
+8. **Apa yang terjadi bila `update()` dipanggil 100 kali beruntun?** Digabung: satu sinkronisasi dan satu panggilan `updatePaintNode` **\[uji\]**.
+
+### Jembatan ke modul berikutnya
+
+- **14.3:** plugin membawa item kustom ini ke modul QML terpisah.
+- **14.4:** komponen pustaka UI berbasis item kustom, lengkap dengan aksesibilitas dan tes.
+- **14.5:** membaca implementasi `Rectangle` (node, material) dengan peta konsep dari modul ini.
+- **14.6:** menambah item kustom pada proyek asing dengan perubahan sekecil mungkin.
+
+### Catatan versi
+
+| Fitur | Versi | Sumber |
+| --- | --- | --- |
+| `QQuickItem::geometryChange` | Qt 6.0 | **\[dok\]** |
+| `DrawTriangleFan` | Tidak didukung di Qt 6 | **\[dok, uji\]** |
+| `QQuickPaintedItem::FramebufferObject` berefek | Qt 6.9, hanya OpenGL | **\[dok\]** |
+| API QRhi semi-publik | Qt 6.6 | **\[dok\]** |
+| Semua contoh lainnya | Diuji di Qt 6.4.2 | **\[uji\]** |
+
+### Referensi utama modul
+
+[Qt Quick Scene Graph](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [QQuickItem](https://doc.qt.io/qt-6/qquickitem.html) · [QQuickPaintedItem](https://doc.qt.io/qt-6/qquickpainteditem.html) · [QSGGeometryNode](https://doc.qt.io/qt-6/qsggeometrynode.html) · [QSGGeometry](https://doc.qt.io/qt-6/qsggeometry.html) · [QSGNode](https://doc.qt.io/qt-6/qsgnode.html) · [Scene Graph - Custom Geometry](https://doc.qt.io/qt-6/qtquick-scenegraph-customgeometry-example.html) · [Scene Graph - Custom QSGRenderNode](https://doc.qt.io/qt-6/qtquick-scenegraph-customrendernode-example.html)
+
+---
+
+*Anda kini bisa menulis item yang tampil dan merespons di atas scene graph. Terus berevolusi.*
+
+**Status:** Modul 14.2 selesai. Modul berikutnya: **Modul 14.3 — Plugin dan Arsitektur Modular**.
+
+---
+
+## Modul 14.3 — Plugin dan Arsitektur Modular
+
+**Cara verifikasi modul ini.** Saya membangun proyek lab terpisah (`lab143`) dan menjalankannya di Qt 6.4.2: tiga plugin C++ yang dimuat `QPluginLoader`, satu modul QML dinamis (pustaka bersama + plugin), satu modul QML statis, lalu serangkaian uji keamanan (metadata sebelum load, izin berkas, hash, variabel lingkungan, pembajakan jalur impor, sandbox `bubblewrap`). Label sama: **\[uji\]**, **\[dok\]** (dokumentasi Qt 6.12), **\[belum diuji lokal\]**.
+
+### Daftar isi modul
+
+1. **14.3.0** Lab: proyek dan alat pemeriksa plugin *(TAMBAHAN)*
+2. **14.3.1** Plugin modul QML (dinamis vs statis) — `qmldir`, urutan jalur impor, `Q_IMPORT_QML_PLUGIN`
+3. **14.3.2** Antarmuka plugin C++ — `Q_DECLARE_INTERFACE`, `Q_PLUGIN_METADATA`, `qt_add_plugin`
+4. **14.3.3** `QPluginLoader` — metadata sebelum load, `instance()`, `unload()`, plugin statis
+5. **14.3.4** Versi API dan kompatibilitas — IID, antarmuka bertingkat, metadata
+6. **14.3.5** Keamanan plugin — jalur, izin, hash, lingkungan, proses terpisah
+7. **14.3.6** Kapan tidak memakai plugin, dan peta keputusan
+8. **Penutup**: terminologi, latihan, cek pemahaman, referensi
+
+### Audit singkat sebelum memulai
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Contoh minimal | Antarmuka `IModul` benar. Namun plugin yang menandai diri dengan `Q_PLUGIN_METADATA` juga butuh `Q_OBJECT`, basis `QObject`, `Q_INTERFACES`, berkas JSON metadata, dan `qt_add_plugin` di CMake. String IID sebaiknya satu `#define` agar dua makro tidak berbeda satu karakter (gaya contoh resmi Qt **\[dok\]**) | Dilengkapi di 14.3.2 |
+| 2 | Kesalahan umum 1 | «Memuat plugin dari direktori yang bisa ditulis pengguna lain» benar, tetapi kurang lengkap: **variabel lingkungan** (`QT_PLUGIN_PATH`, `QML2_IMPORT_PATH`) ikut menggeser jalur pencarian dan terbukti dapat membajak modul QML **\[uji\]** | Tambahkan ke daftar kesalahan umum |
+| 3 | 14.3.5 | Judul «kode tak tepercaya» menyiratkan Qt bisa memuatnya dengan aman. Dokumentasi menegaskan sebaliknya: Qt menganggap plugin tepercaya dan **tidak** menyediakan sandbox **\[dok\]** | Usulan rumusan: «plugin tak tepercaya tidak dimuat in-process; jalankan di proses terpisah dengan sandbox OS» |
+| 4 | Daftar isi | Belum ada: plugin statis (`Q_IMPORT_PLUGIN`, `Q_IMPORT_QML_PLUGIN`), `qt_add_plugin`, plugin QML buatan sendiri, urutan jalur impor, pembacaan metadata sebelum load | Ditambahkan sebagai **TAMBAHAN** |
+| 5 | Latihan | Latihan di atas kertas bagus; saya sertakan contoh jawaban lengkap | Di bagian Penutup |
+
+### Pembaruan daftar kurikulum Modul 14.3 (TAMBAHAN)
+
+```text
+14.3.0 Lab: proyek dan alat pemeriksa plugin (baru) · 14.3.1 Plugin modul QML (dinamis vs statis, urutan jalur impor) · 14.3.2 Antarmuka plugin C++ (qt_add_plugin, metadata JSON) · 14.3.3 QPluginLoader (metadata sebelum load, plugin statis) · 14.3.4 Versi API dan kompatibilitas · 14.3.5 Keamanan plugin (jalur, izin, hash, lingkungan, proses terpisah) · 14.3.6 Kapan tidak memakai plugin (peta keputusan)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini menjawab: bagaimana membuat aplikasi yang **dapat diperluas tanpa dibangun ulang**, dan **kapan itu layak** dilakukan. Ada dua jenis plugin dengan perangkat berbeda: plugin **modul QML** (dimuat mesin QML saat `import`) dan plugin **C++ aplikasi** (dimuat kode Anda lewat `QPluginLoader`). Modul 14.1 (tipe kustom) dan 14.2 (item kustom) menghasilkan tipe yang bisa dikemas ke plugin; 14.4 memakainya untuk pustaka UI; Modul 13.1 (keamanan) dan 13.3 (packaging) menjadi dasar pembahasan risiko dan penempatan berkas.
+
+### Konsep kunci dan filosofi
+
+Plugin adalah stopkontak tambahan di dinding aplikasi: siapa pun yang mencolokkan perangkat harus mengikuti bentuk stopkontaknya (antarmuka), dan perangkat itu **menjalankan kode apa saja di rumah Anda**. Karena itu seluruh modul ini berputar pada satu kalimat: *plugin adalah kode asing yang berjalan dengan hak penuh aplikasi*. Merancang plugin sama dengan merancang **batas kepercayaan**.
+
+```text
+                              APLIKASI (host)
+                                    |
+          +-------------------------+--------------------------+
+          |                                                    |
+  Plugin MODUL QML                                    Plugin C++ APLIKASI
+  dimuat mesin QML saat `import`                      dimuat kode Anda lewat QPluginLoader
+  qmldir -> libXplugin.so (opsional)                  antarmuka IEkspor (IID) <- libpluginjson.so
+  mendaftarkan tipe QML                               objek C++ yang mengimplementasikan antarmuka
+  dicari lewat IMPORT PATH                            dicari lewat jalur yang ANDA tentukan
+          |                                                    |
+          +----------------  keduanya = kode asing, hak penuh  +
+```
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Prasyarat | 8.1, 8.3 | URI modul, CMake lanjutan |
+| Prasyarat | 10.3 | Registrasi tipe C++ ke QML |
+| Prasyarat | 14.1, 14.2 | Tipe dan item yang dikemas ke plugin |
+| Pendukung | 13.1 | Keamanan aplikasi Qt/QML: permukaan serangan, kepercayaan |
+| Pendukung | 13.3 | Packaging: tempat plugin dipasang dan izinnya |
+| Penerus | 14.4 | Pustaka UI sebagai modul QML yang dapat dipakai banyak aplikasi |
+| Penerus | 14.6 | Menambah fitur pada proyek asing dengan jalur ekstensi yang ada |
+
+---
+
+### 14.3.0 Lab: proyek dan alat pemeriksa plugin *(TAMBAHAN)*
+
+**Apa dan mengapa.** Satu proyek kecil (`lab143`) memuat semua yang dibahas: tiga plugin C++, satu modul QML dinamis, satu modul QML statis, dan program `host143` yang menguji semuanya. Anda dapat menjalankan seluruhnya dari terminal.
+
+```text
+ lab143/
+ +-- CMakeLists.txt
+ +-- include/iekspor.h                  antarmuka plugin C++ (IEkspor v1 dan IEkspor2 v2)
+ +-- plugins/ pluginjson.{h,cpp,json}   plugin sah (implementasi v1 dan v2)
+ |            plugincsv.{h,cpp,json}    plugin sah (hanya v1)
+ |            pluginlama.{h,cpp,json}   plugin ber-IID lama (/0.9), untuk uji penolakan
+ +-- modul/          pengekspor.h, Tombol.qml        modul QML "Ekspor" (dinamis)
+ +-- modul_statis/   kartu.h                         modul QML "EksporStatis" (statis)
+ +-- app/host143.cpp                    pemuat plugin dan penguji
+```
+
+Potongan `CMakeLists.txt` yang penting (bagian lain sama dengan lab14):
+
+```cmake
+qt_add_plugin(pluginjson SHARED)                         # plugin C++ aplikasi
+target_sources(pluginjson PRIVATE plugins/pluginjson.h plugins/pluginjson.cpp)
+target_include_directories(pluginjson PRIVATE include plugins)
+target_link_libraries(pluginjson PRIVATE Qt6::Core)
+set_target_properties(pluginjson PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins)
+
+qt_add_library(ekspor SHARED)                            # modul QML dinamis
+qt_add_qml_module(ekspor URI Ekspor VERSION 1.0
+    QML_FILES modul/Tombol.qml
+    SOURCES modul/pengekspor.h modul/pengekspor.cpp
+    OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/Ekspor)
+target_include_directories(ekspor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/modul)   # lihat catatan di bawah
+target_link_libraries(ekspor PRIVATE Qt6::Quick)
+
+qt_add_library(eksporstatis STATIC)                      # modul QML statis
+qt_add_qml_module(eksporstatis URI EksporStatis VERSION 1.0
+    SOURCES modul_statis/kartu.h modul_statis/kartu.cpp)
+target_include_directories(eksporstatis PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/modul_statis)
+target_link_libraries(eksporstatis PRIVATE Qt6::Quick)
+
+qt_add_executable(host143 app/host143.cpp)
+target_include_directories(host143 PRIVATE include)
+target_link_libraries(host143 PRIVATE Qt6::Quick eksporstatisplugin)   # plugin statis ditautkan langsung
+```
+
+**Bedah kode, kata per kata:** `qt_add_plugin(nama SHARED)` — membuat plugin berupa pustaka bersama (gunakan `STATIC` untuk plugin statis **\[dok\]**). `LIBRARY_OUTPUT_DIRECTORY` — menaruh hasil build di satu folder `plugins/` agar mudah dipindahkan. `qt_add_library(ekspor SHARED)` lalu `qt_add_qml_module(ekspor ...)` — modul QML sebagai pustaka; CMake membuat **dua** target: `ekspor` (pustaka pendukung berisi tipe) dan `eksporplugin` (plugin yang dimuat mesin QML). `OUTPUT_DIRECTORY` — folder modul (`qmldir` dan plugin berada di sini). `target_include_directories(... modul)` — sama seperti 14.1.0: `qmltyperegistrar` menulis `#include` tanpa folder, sehingga header di subfolder harus ada di include path **\[uji, galat `pengekspor.h: No such file` bila lupa\]**. `target_link_libraries(host143 ... eksporstatisplugin)` — plugin **statis** ikut ditautkan ke aplikasi.
+
+**Menjalankan** (plugin dipasang seperti pada sistem sungguhan: milik root, tidak bisa ditulis orang lain):
+
+```bash
+cmake -S . -B build -G Ninja && cmake --build build
+sudo install -d -m 755 /opt/lab143/plugins
+sudo install -m 644 build/plugins/*.so /opt/lab143/plugins/
+QT_QPA_PLATFORM=offscreen ./build/host143 plugins /opt/lab143/plugins
+HOST_QML_DIR=$PWD/build/qml QT_QPA_PLATFORM=offscreen ./build/host143 qml-dinamis
+QT_QPA_PLATFORM=offscreen ./build/host143 qml-statis
+```
+
+Alat pemeriksa dari terminal:
+
+| Perintah | Fungsi |
+| --- | --- |
+| `QT_DEBUG_PLUGINS=1 ./app` | Mencatat plugin Qt mana yang ditemukan, dibaca metadatanya, dimuat, dan dibongkar |
+| `QML_IMPORT_TRACE=1 ./app` | Mencatat modul QML yang dicari dan `qmldir` mana yang dipakai |
+| `readelf -d plugin.so` | Dependensi dan RPATH/RUNPATH plugin |
+| `ldd plugin.so` | Pustaka yang akan ditautkan saat load |
+| `sha256sum plugin.so` | Sidik jari untuk daftar izin |
+| `strace -f -e trace=openat ./app` | Berkas apa yang benar-benar dibuka (termasuk plugin) **\[belum diuji lokal\]** |
+
+---
+
+### 14.3.1 Plugin modul QML (dinamis vs statis)
+
+*Satu modul, tiga cara memasangnya. Pilih yang paling sedikit risikonya.*
+
+**Apa dan mengapa.** Modul QML adalah sebuah folder berisi `qmldir`, berkas QML, dan (opsional) **plugin** native yang mendaftarkan tipe C++. Dengan `qt_add_qml_module`, CMake menghasilkan plugin dan `qmldir` secara otomatis; Anda hanya memilih **cara memasangnya**.
+
+**Konsep dan filosofi.** Tiga bentuk:
+
+|  | Dinamis | Statis | Tertanam di executable |
+| --- | --- | --- | --- |
+| Artefak | `libXplugin.so` + `qmldir` di jalur impor | Pustaka statis ditautkan + `Q_IMPORT_QML_PLUGIN` | Modul langsung di target aplikasi (seperti `lab14`) |
+| Dicari lewat | **Jalur impor** saat `import` | Tidak dicari: terkunci saat link | Resource |
+| Ubah tanpa build ulang | Ya | Tidak | Tidak |
+| Risiko keamanan | Jalur impor harus tepercaya | Rendah | Rendah |
+| Cocok untuk | Modul opsional atau dipakai banyak aplikasi | Aplikasi tunggal dengan deploy sederhana | Kebanyakan aplikasi |
+
+Hasil build modul dinamis **\[uji\]**:
+
+```text
+ build/qml/Ekspor/
+   qmldir                 daftar isi modul, dibuat otomatis oleh CMake
+   libeksporplugin.so     plugin yang dimuat mesin QML saat import
+   ekspor.qmltypes        deskripsi tipe untuk qmllint dan qmlls
+   modul/Tombol.qml       berkas QML modul
+```
+
+`qmldir` yang dihasilkan CMake (apa adanya) **\[uji\]**:
+
+```text
+module Ekspor
+linktarget eksporplugin
+optional plugin eksporplugin
+classname EksporPlugin
+typeinfo ekspor.qmltypes
+prefer :/Ekspor/
+Tombol 1.0 modul/Tombol.qml
+```
+
+Arti baris-barisnya: `module` — nama modul; `plugin` — pustaka plugin (di sini bertanda `optional`); `classname` — nama kelas plugin C++, **wajib** bagi aplikasi yang ditautkan statis agar impor dapat diselesaikan **\[dok\]**; `typeinfo` — berkas `.qmltypes` untuk perkakas; `prefer :/Ekspor/` — jalur resource yang diutamakan **\[dok\]**; baris terakhir — tipe QML bernama `Tombol`. `linktarget` dan `optional` ditambahkan CMake dan tidak dijelaskan di halaman `qmldir` **\[dok\]**.
+
+**Jalur impor: siapa dicari lebih dulu.** Dokumentasi menyatakan: *Qt menganggap semua berkas di jalur impor berasal dari sumber tepercaya*, dan urutan bawaannya adalah (1) jalur bundel platform, (2) **direktori biner aplikasi**, (3) `qrc:/qt-project.org/imports`, (4) `qrc:/qt/qml` (sejak Qt 6.5), (5) `QML2_IMPORT_PATH` (usang), (6) `QML_IMPORT_PATH`, (7) `QLibraryInfo::QmlImportsPath` **\[dok\]**. Urutan yang saya amati dengan `importPathList()` **\[uji\]**:
+
+```text
+ /tmp/lab143/build  |  qrc:/qt-project.org/imports  |  <isi QML2_IMPORT_PATH>  |  /usr/lib/x86_64-linux-gnu/qt6/qml
+```
+
+Perhatikan: jalur dari variabel lingkungan berada **sebelum** jalur sistem Qt. Konsekuensi keamanannya dibahas di 14.3.5. `QQmlEngine::addImportPath()` menaruh jalur Anda **di urutan pertama** **\[dok, uji\]**.
+
+**Sintaks inti** — sisi aplikasi:
+
+```cpp
+#include <QtQml/qqmlextensionplugin.h>
+Q_IMPORT_QML_PLUGIN(EksporStatisPlugin)          // plugin STATIS: wajib agar ikut terkait saat link
+
+QQmlEngine engine;
+engine.addImportPath(QStringLiteral("qrc:/"));   // Qt 6.4: modul statis ada di resource (Qt >= 6.5 sudah termasuk qrc:/qt/qml)
+engine.addImportPath(direktoriModulDinamis);     // modul dinamis, harus direktori tepercaya
+
+QQmlComponent c(&engine);
+c.setData("import QtQml\nimport Ekspor 1.0\nQtObject { property var t: Tombol {}\n property var p: Pengekspor { format: 'json' } }", QUrl("file:///uji.qml"));
+QObject *o = c.create();
+```
+
+**Bedah kode:** `Q_IMPORT_QML_PLUGIN(Kelas)` — makro yang memaksa plugin statis ikut di-link; nama kelas dibentuk dari URI modul ditambah `Plugin` (`EksporStatis` menjadi `EksporStatisPlugin`) **\[uji\]**. `addImportPath` — menambah jalur pencarian modul (boleh jalur resource `qrc:/`). `setData` — membuat komponen dari teks QML. `import Ekspor 1.0` — memicu mesin mencari modul di jalur impor, membaca `qmldir`, lalu memuat plugin.
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+- Dinamis dengan `addImportPath`: `Tombol` dan `Pengekspor` terbuat (`format = json`).
+- Dinamis **tanpa** jalur impor: galat `module "Ekspor" is not installed`.
+- Dinamis lewat variabel lingkungan `QML2_IMPORT_PATH=...` (tanpa `addImportPath`): berhasil.
+- Statis lewat `Q_IMPORT_QML_PLUGIN` dan `addImportPath("qrc:/")`: `Kartu.nomor = 42`.
+- Jejak `QML_IMPORT_TRACE=1`: `importExtension: ... loaded "/tmp/lab143/build/qml/Ekspor/qmldir"` lalu `resolveType: ... "Tombol" => qrc:/Ekspor/modul/Tombol.qml`.
+- Jejak `QT_DEBUG_PLUGINS=1`: `Found metadata in lib .../libeksporplugin.so`, `loaded library`, lalu `unloaded library (faked)`.
+
+**Plugin QML buatan sendiri (hanya bila perlu) \[dok, belum diuji lokal\].** Plugin dihasilkan otomatis; tulis sendiri hanya untuk kebutuhan khusus (mis. *image provider*), dengan opsi `NO_GENERATE_PLUGIN_SOURCE` pada `qt_add_qml_module`:
+
+```cpp
+#include <QQmlEngineExtensionPlugin>
+class EksporPlugin : public QQmlEngineExtensionPlugin
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID QQmlEngineExtensionInterface_iid)
+public:
+    void initializeEngine(QQmlEngine *engine, const char *uri) override
+    {
+        Q_UNUSED(uri); /* mis. engine->addImageProvider(...) */
+    }
+};
+```
+
+Plugin pustaka sebaiknya **hanya mendaftarkan tipe**; mengubah konteks akar engine dapat bentrok dengan kode pemakai **\[dok\]**. Pada build statis, linker dapat membuang fungsi registrasi tipe; cegah dengan deklarasi `void qml_register_types_<URI>();` dan pointer `volatile` ke fungsi itu di kode yang berada di biner yang sama **\[dok\]**.
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| Modul dinamis di jalur impor | Modul opsional, dipakai banyak aplikasi | Jalur impor harus tepercaya (14.3.5) |
+| Modul statis + `Q_IMPORT_QML_PLUGIN` | Aplikasi tunggal | Deploy paling sederhana; tak bisa ditambah tanpa build ulang **\[dok\]** |
+| Modul tertanam di executable | Kebanyakan aplikasi | Tanpa plugin sama sekali |
+| Modul QML murni (tanpa C++) | Komponen UI saja | Tetap kode yang dieksekusi (JavaScript) |
+| `qmlRegisterType` imperatif | Warisan | `qmlls` dapat memberi peringatan palsu |
+
+**Praktik terbaik:**
+
+- Pilih bentuk paling sederhana yang cukup (tertanam → statis → dinamis).
+- Untuk modul dinamis, daftarkan jalur impor **eksplisit dan tepercaya**; jangan mengandalkan lingkungan pengguna.
+- Pakai `QML_IMPORT_PATH`, bukan `QML2_IMPORT_PATH` yang berstatus usang **\[dok\]**.
+- Beri `VERSION` pada modul dan jaga kompatibilitasnya (14.3.4).
+- Periksa dengan `QML_IMPORT_TRACE=1` modul mana yang sebenarnya terpakai.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `module "Ekspor" is not installed` | Jalur impor tidak mencakup modul | `addImportPath` atau `QML_IMPORT_PATH` **\[uji\]** |
+| `pengekspor.h: No such file` saat build | Header di subfolder tak ada di include path | `target_include_directories` **\[uji\]** |
+| Impor statis gagal | `classname` tak ada di `qmldir`, atau `Q_IMPORT_QML_PLUGIN` terlupa | Gunakan `qt_add_qml_module` dan makro impor **\[dok\]** |
+| Tipe tak terdaftar pada build statis | Linker membuang fungsi registrasi | Pointer `volatile` ke `qml_register_types_*` **\[dok\]** |
+| Modul yang dimuat bukan yang diharapkan | Urutan jalur impor | Periksa `importPathList()` dan `QML_IMPORT_TRACE` **\[uji\]** |
+
+**Referensi:** [Creating C++ Plugins for QML](https://doc.qt.io/qt-6/qtqml-modules-cppplugins.html) · [Module Definition qmldir Files](https://doc.qt.io/qt-6/qtqml-modules-qmldir.html) · [QML Import Path](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [qt\_add\_qml\_module](https://doc.qt.io/qt-6/qt-add-qml-module.html) · [QQmlEngine](https://doc.qt.io/qt-6/qqmlengine.html) · [QQmlEngineExtensionPlugin](https://doc.qt.io/qt-6/qqmlengineextensionplugin.html)
+
+---
+
+### 14.3.2 Antarmuka plugin C++
+
+*Antarmuka yang sempit adalah janji yang bisa ditepati.*
+
+**Apa dan mengapa.** Plugin C++ aplikasi terdiri dari tiga bagian: **kontrak** (antarmuka), **implementasi** (plugin), dan **pemuat** (host). Dokumentasi menyebutnya *low-level API*: definisikan antarmuka (kelas berfungsi virtual murni), umumkan dengan `Q_DECLARE_INTERFACE`, muat dengan `QPluginLoader`, uji dengan `qobject_cast`; di sisi plugin, warisi `QObject` dan antarmuka, tulis `Q_INTERFACES`, dan ekspor dengan `Q_PLUGIN_METADATA` **\[dok\]**.
+
+**Konsep dan filosofi.** Antarmuka adalah bentuk lubang stopkontak; **IID** adalah label tegangannya («Ekspor v1.0»); plugin adalah perangkat yang dicolok; host adalah dindingnya. Aturan merancang antarmuka yang tahan lama:
+
+- Hanya fungsi **virtual murni** dan **destruktor virtual**; tanpa data anggota; tanpa `Q_OBJECT`.
+- Tipe parameter dan nilai kembalian sederhana (`QString`, `QByteArray`, `QVariantMap`); hindari melempar eksepsi melintasi batas plugin.
+- Satu IID per antarmuka, dan **satu sumber string** untuk IID (satu `#define`).
+- Prinsip hak minimum: berikan plugin **objek konteks yang sempit** dari host, bukan akses global.
+
+**Sintaks inti** — `include/iekspor.h`:
+
+```cpp
+#pragma once
+#include <QByteArray>
+#include <QString>
+#include <QStringList>
+#include <QtPlugin>
+
+#define IEKSPOR_IID "id.contoh.IEkspor/1.0"      // SATU sumber string IID
+
+class IEkspor
+{
+public:
+    virtual ~IEkspor() = default;                   // destruktor virtual wajib
+    virtual QString nama() const = 0;
+    virtual QByteArray ekspor(const QStringList &baris) const = 0;
+};
+Q_DECLARE_INTERFACE(IEkspor, IEKSPOR_IID)
+```
+
+Plugin (`plugins/plugincsv.h`, ditambah `plugincsv.json`):
+
+```cpp
+#pragma once
+#include <QObject>
+#include "iekspor.h"
+
+class PluginCsv : public QObject, public IEkspor        // QObject harus basis PERTAMA
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID IEKSPOR_IID FILE "plugincsv.json")
+    Q_INTERFACES(IEkspor)
+public:
+    QString nama() const override { return QStringLiteral("CSV"); }
+    QByteArray ekspor(const QStringList &baris) const override { return baris.join(',').toUtf8(); }
+};
+```
+
+```text
+{ "nama": "CSV", "apiMin": 1, "apiMax": 1, "versi": "1.0.0" }        <- plugincsv.json (isi bebas, Anda yang menentukan kuncinya)
+```
+
+**Bedah kode, kata per kata:**
+
+- `#define IEKSPOR_IID "..."` — satu string IID yang dipakai dua makro; mencegah salah ketik satu karakter. Gaya yang sama dipakai contoh resmi Qt **\[dok\]**.
+- `virtual ~IEkspor() = default;` — destruktor virtual agar menghapus lewat pointer antarmuka aman.
+- `= 0` — virtual murni: kelas ini hanya kontrak, tak bisa dibuat.
+- `Q_DECLARE_INTERFACE(IEkspor, IEKSPOR_IID)` — mendaftarkan antarmuka ke sistem meta-objek agar `qobject_cast<IEkspor *>` dapat bekerja.
+- `class PluginCsv : public QObject, public IEkspor` — plugin adalah `QObject` **dan** implementasi antarmuka.
+- `Q_PLUGIN_METADATA(IID ... FILE "...")` — menandai kelas sebagai akar plugin dan menanamkan IID serta berkas JSON ke dalam pustaka.
+- `Q_INTERFACES(IEkspor)` — memberi tahu meta-objek bahwa kelas ini mengimplementasikan `IEkspor`. **Tanpa ini `qobject_cast` bernilai null** walau IID benar.
+- `override` — pastikan tanda tangan sama persis dengan antarmuka.
+
+Di CMake (lihat 14.3.0): `qt_add_plugin(plugincsv SHARED)` lalu `target_sources`, `target_include_directories`, dan `target_link_libraries(... Qt6::Core)`.
+
+**Metadata yang tertanam, dibaca dengan `QPluginLoader::metaData()` \[uji\]:**
+
+```text
+{"IID":"id.contoh.IEkspor/1.0","MetaData":{"apiMax":2,"apiMin":1,"nama":"JSON","versi":"1.0.0"},"archlevel":1,"className":"PluginJson","debug":false,"version":394240}
+```
+
+`IID` berasal dari makro; `MetaData` adalah isi berkas JSON Anda; `className` nama kelas plugin; `debug` apakah dibangun mode debug; `version` versi Qt saat build (394240 = `0x60400`, yaitu Qt 6.4.0: yang dibandingkan hanya major dan minor); `archlevel` kolom internal Qt.
+
+**Opsi lain untuk logika yang sama:**
+
+| Pendekatan | Kapan | Catatan |
+| --- | --- | --- |
+| Antarmuka murni + `QPluginLoader` (ini) | Plugin untuk aplikasi Anda | Kontrak C++ yang kuat; kode berjalan in-process |
+| Kelas dasar plugin Qt (`QStylePlugin`, `QImageIOPlugin`, ...) | Memperluas Qt itu sendiri | Direktori dan metadata ditentukan Qt **\[dok\]** |
+| Plugin modul QML (14.3.1) | Menambah tipe QML | Dimuat mesin QML |
+| Proses terpisah + IPC (JSON lewat stdin/stdout, `QLocalSocket`, D-Bus) | Isolasi, bahasa lain, kode tak tepercaya | Lebih lambat, jauh lebih aman (14.3.5) |
+| Ekstensi skrip (QML/JS) | Logika ringan | Tetap kode yang dieksekusi |
+| Plugin statis | Tanpa pemuatan runtime | `qt_add_plugin(... STATIC)` dan `Q_IMPORT_PLUGIN` **\[dok\]** |
+
+**Praktik terbaik:**
+
+- Pisahkan antarmuka ke header sendiri yang **dibekukan per versi** (`iekspor.h` tidak boleh berubah setelah dirilis).
+- Taruh data yang dibutuhkan keputusan *sebelum load* (nama, `apiMin`, `apiMax`) di metadata JSON (14.3.3).
+- Host hanya memberi plugin **kapabilitas** yang dibutuhkan (mis. `QIODevice *` keluaran), bukan pointer ke objek global.
+- Plugin tidak boleh mengasumsikan urutan pemuatan atau jumlah instans.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `qobject_cast` bernilai null padahal plugin termuat | Lupa `Q_INTERFACES`, atau string IID berbeda | Tulis `Q_INTERFACES`; satu `#define` untuk IID |
+| Galat moc atau perilaku aneh | `QObject` bukan basis pertama | `class X : public QObject, public IAntarmuka` |
+| Build gagal: berkas JSON tidak ditemukan | `FILE` salah lokasi | Taruh JSON di folder header atau include path |
+| Plugin ditolak saat dimuat | Dibangun dengan Qt (major.minor) atau mode (debug/release) berbeda | Bangun dengan Qt dan mode yang sama dengan host **\[dok\]** |
+| Crash saat memanggil fungsi plugin | Antarmuka berubah tanpa IID baru | Lihat 14.3.4 |
+
+**Referensi:** [How to Create Qt Plugins](https://doc.qt.io/qt-6/plugins-howto.html) · [Q\_DECLARE\_INTERFACE](https://doc.qt.io/qt-6/qtplugin.html#Q_DECLARE_INTERFACE) · [Q\_PLUGIN\_METADATA](https://doc.qt.io/qt-6/qtplugin.html#Q_PLUGIN_METADATA) · [Q\_INTERFACES](https://doc.qt.io/qt-6/qobject.html#Q_INTERFACES) · [qt\_add\_plugin](https://doc.qt.io/qt-6/qt-add-plugin.html) · [Deploying Plugins](https://doc.qt.io/qt-6/deployment-plugins.html)
+
+---
+
+### 14.3.3 `QPluginLoader`
+
+*Periksa dulu sebelum Anda percaya; percayalah hanya pada yang sudah diperiksa.*
+
+**Apa dan mengapa.** `QPluginLoader` memuat plugin dari berkas dan memberi akses ke objek akarnya. Ia juga bisa **membaca metadata tanpa memuat kodenya**, dan perbedaan inilah yang menentukan keamanan pemuat yang baik.
+
+**Konsep dan filosofi.** Memuat pustaka bersama berarti menjalankan **konstruktor statisnya**: kode plugin berjalan begitu `load()` atau `instance()` dipanggil. Maka alur yang benar: *baca metadata dulu, putuskan, baru muat*.
+
+```text
+ QPluginLoader loader(path)
+      |
+      +-- metaData() ---> baca metadata dari berkas, TANPA menjalankan kode plugin     [uji]
+      |                  (cek IID, apiMin/apiMax, nama, versi DI SINI)
+      |
+      +-- instance() / load() ---> kode plugin BERJALAN (konstruktor statis, konstruktor kelas)
+                    |
+                    +-- qobject_cast<IEkspor *>(akar) ---> pakai antarmuka
+      |
+      +-- unload() ---> hapus objek akar; bongkar pustaka bila tak ada pemuat lain
+```
+
+Fakta dari dokumentasi `QPluginLoader` **\[dok\]**: `instance()` memuat plugin secara implisit; plugin bertahan di memori sampai semua `QPluginLoader` untuk berkas itu memanggil `unload()` atau aplikasi berakhir; **menghancurkan `QPluginLoader` tidak membongkar plugin** kecuali `unload()` dipanggil; nama berkas relatif dicari di `QCoreApplication::libraryPaths()`; `staticInstances()` memberi plugin yang ditautkan statis.
+
+**Sintaks inti** — pola pemuatan (versi lengkap dengan pemeriksaan keamanan ada di 14.3.5):
+
+```cpp
+QPluginLoader loader(berkas);                          // belum ada kode plugin yang berjalan
+const QJsonObject meta = loader.metaData();            // dibaca dari berkas, tanpa menjalankan kode plugin
+if (meta.value(QLatin1String("IID")).toString() != QLatin1String(IEKSPOR_IID))
+    return nullptr;                                    // tolak SEBELUM dimuat
+
+QObject *akar = loader.instance();                     // DI SINI kode plugin berjalan
+auto *plugin = qobject_cast<IEkspor *>(akar);          // apakah mengimplementasikan antarmuka kita?
+if (!plugin)
+    qWarning() << loader.errorString();                // alasan penolakan dari Qt
+
+// ... pakai plugin->ekspor(...) ...
+loader.unload();                                       // hapus akar dan bongkar pustaka bila memungkinkan
+```
+
+**Bedah kode, kata per kata:**
+
+- `QPluginLoader loader(berkas)` — membuat pemuat untuk satu berkas; **tidak memuat**.
+- `loader.metaData()` — mengembalikan `QJsonObject` berisi `IID`, `MetaData`, `className`, `version`, `debug`.
+- Perbandingan `IID` — keputusan kompatibilitas dibuat dari metadata, yang disediakan plugin itu sendiri (lihat catatan keamanan di bawah).
+- `loader.instance()` — memuat pustaka (jika belum) dan membuat objek akar plugin **sekali**; panggilan berikutnya mengembalikan objek yang sama.
+- `qobject_cast<IEkspor *>(akar)` — aman terhadap tipe; bernilai `nullptr` bila plugin tidak mengimplementasikan antarmuka (atau lupa `Q_INTERFACES`).
+- `loader.errorString()` — pesan galat dari Qt bila pemuatan gagal.
+- `loader.unload()` — menghapus objek akar dan membongkar pustaka bila tidak ada pemuat lain yang memakainya.
+
+**Hasil uji \[uji\]:**
+
+- `metaData()` **tidak** menjalankan kode plugin: konstruktor statis plugin belum berjalan setelah metadata dibaca.
+- Plugin ber-IID `/0.9` ditolak dari metadata (`IID tidak cocok: id.contoh.IEkspor/0.9`) dan kodenya **tidak pernah berjalan**.
+- Sebagai kontras: memanggil `instance()` langsung pada plugin yang sama **menjalankan kodenya** walau `qobject_cast<IEkspor *>` akhirnya bernilai null.
+- Plugin sah dimuat; `ekspor({"a","b"})` menghasilkan `["a","b"]` (JSON) dan `a,b` (CSV).
+- `unload()` bernilai `true` dan `QPointer` ke objek akar menjadi null.
+
+**Plugin statis** (dari dokumentasi): setelah `qt_add_plugin(... STATIC)` dan `Q_IMPORT_PLUGIN(...)`, semuanya dapat diambil tanpa jalur berkas:
+
+```cpp
+const QObjectList statis = QPluginLoader::staticInstances();
+for (QObject *p : statis) {
+    if (auto *e = qobject_cast<IEkspor *>(p)) daftarkan(e);
+}
+```
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| `QPluginLoader` | Plugin berformat Qt (metadata, IID, `qobject_cast`) | Pilihan standar |
+| `QLibrary` | Memanggil fungsi C biasa dari pustaka | Tanpa metadata dan tanpa pemeriksaan versi Qt |
+| Plugin statis (`staticInstances()`) | Tanpa pemuatan runtime | Tak bisa ditambah tanpa build ulang **\[dok\]** |
+| Proses terpisah | Kode tak tepercaya | 14.3.5 |
+
+**Praktik terbaik:**
+
+- **Metadata dulu, muat kemudian.** Putuskan dari IID, `apiMin`/`apiMax`, dan nama sebelum `instance()`.
+- Muat plugin **sekali saat start** lewat satu kelas manajer, bukan tersebar di kode.
+- Simpan `QPluginLoader` selama plugin dipakai; panggil `unload()` hanya bila semua objek buatan plugin sudah dihapus.
+- Catat alasan penolakan (`errorString()`) untuk diagnosis.
+- Pemeriksaan di metadata adalah **cek kompatibilitas, bukan cek keamanan**: metadata ditulis plugin itu sendiri **\[dok\]**.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Plugin yang «ditolak» tetap menjalankan kodenya | Memanggil `instance()` sebelum memeriksa metadata | Periksa `metaData()` dulu **\[uji\]** |
+| Pointer plugin menggantung | Memakai objek setelah `unload()` | Jangan simpan pointer lewat `unload()`; pakai `QPointer` |
+| Plugin tak terbongkar | Menyangka destruktor `QPluginLoader` membongkar | Panggil `unload()` eksplisit **\[dok\]** |
+| `Cannot load library` | Dependensi plugin tak ditemukan oleh pemuat dinamis OS | Periksa `ldd`, RPATH, dan `LD_LIBRARY_PATH` **\[dok\]** |
+| Galat «tidak kompatibel» | Versi Qt atau mode build berbeda | Bangun ulang plugin dengan Qt yang sama |
+
+**Referensi:** [QPluginLoader](https://doc.qt.io/qt-6/qpluginloader.html) · [QPluginLoader::staticInstances](https://doc.qt.io/qt-6/qpluginloader.html#staticInstances) · [How to Create Qt Plugins — Loading plugins](https://doc.qt.io/qt-6/plugins-howto.html) · [QLibrary](https://doc.qt.io/qt-6/qlibrary.html) · [Q\_IMPORT\_PLUGIN](https://doc.qt.io/qt-6/qtplugin.html#Q_IMPORT_PLUGIN)
+
+---
+
+### 14.3.4 Versi API dan kompatibilitas
+
+*Kompatibilitas adalah janji kepada orang yang belum Anda temui.*
+
+**Apa dan mengapa.** Plugin dibangun terpisah dan sering hidup lebih lama daripada satu rilis host. Bila antarmuka berubah diam-diam, hasilnya bukan galat yang jelas melainkan crash halus. Karena itu kompatibilitas dikelola pada **tiga lapis**.
+
+**Konsep dan filosofi.**
+
+| Lapis | Apa yang diperiksa | Siapa yang memeriksa | Bukti |
+| --- | --- | --- | --- |
+| 1. Versi Qt dan mode build | `version` (major.minor) dan `debug` di metadata | Qt, saat memuat | `394240 = 0x60400`, `debug:false` **\[uji\]**; plugin dari Qt berbeda ditolak **\[dok\]** |
+| 2. Versi antarmuka | Sufiks IID (`/1.0`) | Anda, lewat metadata dan `qobject_cast` | IID `/0.9` ditolak **\[uji\]** |
+| 3. Kemampuan | `apiMin`, `apiMax`, `versi` di metadata JSON | Anda, sebelum `instance()` | Dibaca tanpa load **\[uji\]** |
+
+**Aturan menjaga antarmuka** (penalaran ABI: tata letak *vtable* ditentukan urutan fungsi virtual, jadi tidak diuji karena perilakunya tak terdefinisi):
+
+| Perubahan | Dampak | Tindakan |
+| --- | --- | --- |
+| Menambah fungsi virtual | Ukuran vtable berubah; plugin lama tak punya entri itu | **Antarmuka baru** (`IEkspor2`, IID `/2.0`), bukan menyunting `IEkspor` |
+| Menyisipkan, menghapus, atau mengurutkan ulang virtual | Seluruh indeks bergeser | Antarmuka baru |
+| Mengubah tanda tangan fungsi | Simbol dan ABI berubah | Antarmuka baru |
+| Menambah data anggota di antarmuka | Ukuran objek berubah | Dilarang: antarmuka tanpa data |
+| Mengubah makna tanpa mengubah tanda tangan | Kompatibel biner, kontrak rusak | Naikkan IID atau `apiMin` |
+| Menambah kunci baru di metadata JSON | Aman bila host mengabaikan kunci asing | Dokumentasikan |
+
+**Sintaks inti** — antarmuka baru **tanpa** menyentuh yang lama (`include/iekspor.h`, tambahan):
+
+```cpp
+#define IEKSPOR2_IID "id.contoh.IEkspor/2.0"
+
+class IEkspor2                                   // antarmuka BARU, bukan mengubah yang lama
+{
+public:
+    virtual ~IEkspor2() = default;
+    virtual QString nama() const = 0;
+    virtual QByteArray ekspor(const QStringList &baris) const = 0;
+    virtual QString jenisMime() const = 0;        // tambahan di v2
+};
+Q_DECLARE_INTERFACE(IEkspor2, IEKSPOR2_IID)
+```
+
+Plugin yang melayani **kedua** versi sekaligus:
+
+```cpp
+class PluginJson : public QObject, public IEkspor, public IEkspor2
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID IEKSPOR_IID FILE "pluginjson.json")
+    Q_INTERFACES(IEkspor IEkspor2)
+public:
+    QString nama() const override { return QStringLiteral("JSON"); }
+    QByteArray ekspor(const QStringList &baris) const override;
+    QString jenisMime() const override { return QStringLiteral("application/json"); }
+};
+```
+
+Host bernegosiasi: coba versi terbaru dulu, jatuh ke versi lama:
+
+```cpp
+if (auto *v2 = qobject_cast<IEkspor2 *>(akar))        // plugin baru
+    pakaiV2(v2);
+else if (auto *v1 = qobject_cast<IEkspor *>(akar))    // plugin lama
+    pakaiV1(v1);
+```
+
+**Hasil uji \[uji\]:** plugin JSON (kedua antarmuka) menjawab `qobject_cast<IEkspor2 *>` dengan `jenisMime() == "application/json"`; plugin CSV (hanya v1) menjawab `nullptr` dan tetap dapat dipakai lewat `IEkspor`.
+
+**Bedah kode:** `IEkspor2` — antarmuka terpisah dengan IID `/2.0`; `Q_INTERFACES(IEkspor IEkspor2)` — satu plugin boleh mengumumkan banyak antarmuka; `Q_PLUGIN_METADATA(IID IEKSPOR_IID ...)` — IID di metadata hanyalah antarmuka utama, jadi kemampuan lain diumumkan lewat kunci JSON sendiri (`apiMin`/`apiMax`); `qobject_cast` berurutan — negosiasi saat runtime.
+
+**Versi modul QML.** `qt_add_qml_module(... VERSION 1.0)` menetapkan versi modul; di `qmldir` setiap tipe punya versi (`Tombol 1.0 ...`). Menambah tipe atau properti adalah perubahan kompatibel (tandai `QML_ADDED_IN_VERSION(1, 1)`, lihat 14.1); menghapus atau mengubah makna adalah perubahan *breaking* dan menuntut versi mayor baru ([Semantic Versioning](https://semver.org/)).
+
+**Opsi lain untuk logika yang sama:**
+
+| Strategi | Kelebihan | Kekurangan |
+| --- | --- | --- |
+| Antarmuka berversi (di atas) | Kuat secara tipe; kompatibel biner | Banyak kelas antarmuka |
+| Antarmuka «pesan»: `QVariant panggil(const QString &perintah, const QVariantMap &arg)` | ABI tak pernah berubah; perintah baru ditambah kapan saja | Tipe lemah; validasi manual |
+| Negosiasi kemampuan: `virtual QStringList kemampuan() const` | Menambah fitur tanpa IID baru | Perlu disiplin dokumentasi |
+| Proses terpisah + protokol berversi | ABI tak relevan | Biaya IPC |
+
+**Praktik terbaik:**
+
+- **Jangan pernah menyunting antarmuka yang sudah dirilis.** Bekukan header per versi (`iekspor_v1.h`) dan tambahkan yang baru.
+- Cantumkan `apiMin` dan `apiMax` di metadata; host menolak sebelum load bila di luar rentang.
+- Uji **matriks kompatibilitas** di CI: plugin lama terhadap host baru dan sebaliknya.
+- Bangun host dan plugin dengan toolchain, Qt, dan mode (debug/release) yang sama; hindari tipe STL melintasi batas bila toolchain bisa berbeda.
+- Umumkan masa penghentian (deprecation) sebelum menghapus versi lama.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Crash halus atau perilaku acak | Antarmuka diubah tanpa IID baru (penalaran ABI) | Antarmuka baru + IID baru |
+| Plugin lama tiba-tiba ditolak | IID dinaikkan tanpa jalur kompatibilitas | Dukung dua antarmuka selama masa transisi |
+| Plugin ditolak oleh Qt | Qt atau mode build berbeda | Bangun ulang dengan Qt dan mode sama |
+| Host mengabaikan `apiMin`/`apiMax` | Hanya mengandalkan IID | Periksa metadata sebelum load **\[uji\]** |
+| Tipe STL rusak melintasi plugin | Kompiler atau pustaka standar berbeda | Pakai tipe Qt atau C sederhana di batas |
+
+**Referensi:** [How to Create Qt Plugins](https://doc.qt.io/qt-6/plugins-howto.html) · [QPluginLoader](https://doc.qt.io/qt-6/qpluginloader.html) · [Semantic Versioning](https://semver.org/) · [qqmlintegration.h: QML\_ADDED\_IN\_VERSION](https://doc.qt.io/qt-6/qqmlintegration-h.html)
+
+---
+
+### 14.3.5 Keamanan plugin (kode tak tepercaya)
+
+*Kepercayaan itu dirancang, bukan diasumsikan.*
+
+**Apa dan mengapa.** Memuat plugin berarti **menjalankan kode orang lain dengan hak penuh aplikasi Anda**, tanpa isolasi. Dokumentasi `QPluginLoader` bagian *Security considerations* menyatakan: Qt memperlakukan plugin sebagai tepercaya; pengembang dan pihak yang memasang aplikasi wajib memastikan plugin berbahaya tidak bisa ditaruh di lokasi yang akan dimuat; nama berkas relatif dicari di `QCoreApplication::libraryPaths()` (yang mencakup isi `QT_PLUGIN_PATH`, direktori instalasi plugin, dan direktori executable); pustaka yang dibutuhkan plugin diselesaikan oleh pemuat dinamis OS (di Linux dipengaruhi `LD_LIBRARY_PATH`); dan Qt memang memeriksa berkas plugin sebelum memuat, tetapi itu **cek kompatibilitas, bukan cek keamanan**, karena metadata ditulis plugin itu sendiri **\[dok\]**. Validasi dan pemuatan juga **tidak atomik**: berkas, direktori, atau symlink dapat diganti di antara keduanya sehingga biner yang dimuat berbeda dari yang diperiksa **\[dok\]**. Untuk modul QML: *Qt menganggap semua berkas di jalur impor berasal dari sumber tepercaya* **\[dok\]**.
+
+**Konsep dan filosofi.** Kedua dokumentasi itu mengatakan hal yang sama: **Qt tidak menyediakan sandbox**. Karena itu keamanan plugin adalah soal (1) **mengendalikan dari mana plugin dimuat**, (2) **memverifikasi apa yang dimuat**, dan (3) **membatasi apa yang bisa dilakukan** kode yang sudah dimuat. Poin ketiga hanya mungkin bila kode itu berada di **proses lain**.
+
+**Model ancaman:**
+
+| Vektor | Contoh | Kontrol |
+| --- | --- | --- |
+| Direktori atau berkas plugin dapat ditulis pihak lain | Pengguna lain menaruh atau menimpa `.so` | Kepemilikan root dan izin ketat; periksa saat start **\[uji\]** |
+| Berkas diganti setelah diperiksa (TOCTOU) | Tukar berkas antara cek dan load | Direktori yang tak dapat ditulis penyerang **\[dok\]** |
+| Variabel lingkungan menggeser jalur cari | `QT_PLUGIN_PATH`, `QML2_IMPORT_PATH` | Tetapkan seluruh daftar jalur sendiri **\[uji\]** |
+| Plugin sah dimodifikasi | Berkas dipatch | Daftar izin hash atau tanda tangan **\[uji\]** |
+| Metadata palsu | Plugin mengaku IID atau versi apa saja | Metadata bukan bukti keamanan **\[dok\]** |
+| Modul QML dari jalur penyerang | Kode QML dan plugin di `qmldir` jahat | Jalur impor tepercaya saja **\[uji\]** |
+| Dependensi plugin dibajak | `LD_LIBRARY_PATH`, RPATH | Lingkungan bersih; RPATH terkontrol **\[dok\]** |
+| Kode pihak ketiga yang memang tak tepercaya | Plugin dari marketplace | Proses terpisah dalam sandbox OS **\[uji\]** |
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+- `metaData()` **tidak** menjalankan kode plugin; `instance()` **menjalankannya** walau plugin akhirnya ditolak (bukti: variabel yang diset konstruktor statis plugin hanya muncul setelah `instance()`).
+- Direktori `QT_PLUGIN_PATH` yang **ada** ditaruh di **urutan pertama** `libraryPaths()`; direktori yang tidak ada diabaikan.
+- Entri `QML2_IMPORT_PATH` berada **sebelum** jalur QML sistem Qt. Modul palsu di `/tmp/jahat` yang diletakkan lebih dulu **menang**, dan kode QML-nya berjalan.
+- `addImportPath(jalurSah)` menaruh jalur Anda di urutan pertama sehingga modul sah menang walau env penyerang ada; `setImportPathList(daftarPutih)` membuat env penyerang diabaikan sepenuhnya.
+- `QCoreApplication::setLibraryPaths(...)` yang dipanggil **sebelum** `QGuiApplication` dibuat menyingkirkan `QT_PLUGIN_PATH` penyerang; direktori executable ditambahkan kembali oleh Qt saat aplikasi dibuat.
+- `Qt::AA_PluginApplication`: dokumentasi terbaru menyebut ia menghilangkan jalur dari lingkungan, tetapi di Qt 6.4.2 **tidak berefek** pada uji saya. Jangan jadikan satu-satunya pertahanan; uji di versi Anda.
+- Izin: direktori `0777` dan berkas `0666` ditolak; berkas milik root `0644` di direktori `0755` diterima. Berkas yang diubah satu byte ditolak oleh daftar hash **sebelum** dimuat.
+
+**Sintaks inti** — pemuat berlapis (Unix/Linux; `QFileInfo::ownerId()` dan `geteuid()`):
+
+```cpp
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QPluginLoader>
+#include <QSet>
+#include <unistd.h>                                   // geteuid()
+#include "iekspor.h"
+
+static bool izinAman(const QFileInfo &fi)             // untuk berkas maupun direktori
+{
+    if (fi.permissions() & (QFileDevice::WriteGroup | QFileDevice::WriteOther))
+        return false;                                  // bisa ditulis grup atau lain: tolak
+    const uint uid = fi.ownerId();
+    return uid == 0 || uid == geteuid();               // pemilik root atau pengguna proses ini
+}
+
+static bool jalurAman(const QString &berkas)          // berkas dan SELURUH rantai direktori sampai /
+{
+    const QString kanonik = QFileInfo(berkas).canonicalFilePath();   // selesaikan symlink
+    if (kanonik.isEmpty() || !izinAman(QFileInfo(kanonik)))
+        return false;
+    QDir d = QFileInfo(kanonik).absoluteDir();
+    while (true) {
+        if (!izinAman(QFileInfo(d.absolutePath())))
+            return false;
+        if (d.isRoot())
+            break;
+        d.cdUp();
+    }
+    return true;
+}
+
+static QByteArray sha256(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex();
+}
+
+struct Hasil { IEkspor *plugin = nullptr; QString alasan; };
+
+static Hasil muatAman(QPluginLoader &pl, const QString &berkas, const QSet<QByteArray> &izinHash)
+{
+    if (!jalurAman(berkas))                            // 1. lokasi dan izin
+        return {nullptr, QStringLiteral("jalur tidak aman (izin atau pemilik)")};
+    if (!izinHash.contains(sha256(berkas)))            // 2. sidik jari ada di daftar izin
+        return {nullptr, QStringLiteral("hash tidak ada di daftar izin")};
+    pl.setFileName(berkas);
+    const QJsonObject meta = pl.metaData();            // 3. metadata: tanpa menjalankan kode plugin
+    if (meta.value(QStringLiteral("IID")).toString() != QLatin1String(IEKSPOR_IID))
+        return {nullptr, QStringLiteral("IID tidak cocok")};
+    QObject *o = pl.instance();                        // 4. BARU di sini kode plugin berjalan
+    auto *p = qobject_cast<IEkspor *>(o);
+    if (!p)
+        return {nullptr, pl.errorString()};
+    return {p, {}};
+}
+```
+
+**Bedah kode, kata per kata:**
+
+- `izinAman` — menolak bila grup atau pihak lain boleh menulis (`WriteGroup`, `WriteOther`) dan bila pemilik bukan root atau pengguna proses ini (`ownerId()` dibandingkan `geteuid()`).
+- `canonicalFilePath()` — mengurai symlink menjadi jalur sebenarnya agar pemeriksaan menyasar berkas yang benar-benar akan dimuat.
+- Loop `cdUp()` — memeriksa **setiap direktori induk** sampai `/`: berkas root-only di dalam direktori yang bisa ditulis orang lain tetap dapat diganti.
+- `QCryptographicHash::Sha256` — sidik jari isi berkas; dibandingkan dengan **daftar izin** yang dipasang bersama aplikasi (milik root, tak dapat ditulis).
+- `pl.metaData()` — langkah 3 sengaja **sebelum** `instance()` agar plugin yang ditolak tidak sempat berjalan.
+- `pl.instance()` — satu-satunya baris yang menjalankan kode plugin.
+- Urutan 1→2→3→4 adalah urutan **dari yang paling murah dan paling aman**; tiap langkah menolak lebih awal.
+- Celah yang tersisa: jeda antara hash dan `instance()` **\[dok\]**. Karena seluruh rantai direktori hanya dapat ditulis root, penyerang tanpa hak root tidak bisa memanfaatkannya.
+
+**Mengeraskan lingkungan pencarian:**
+
+```cpp
+// SEBELUM QGuiApplication dibuat: tetapkan SELURUH daftar jalur plugin Qt
+QCoreApplication::setLibraryPaths({ QLibraryInfo::path(QLibraryInfo::PluginsPath) });
+QGuiApplication app(argc, argv);
+
+QQmlEngine engine;
+engine.setImportPathList({ direktoriTepercaya,
+                           QStringLiteral("qrc:/qt-project.org/imports"),
+                           QLibraryInfo::path(QLibraryInfo::QmlImportsPath) });   // abaikan lingkungan pengguna
+```
+
+**Bedah kode:** `setLibraryPaths(...)` — mengganti daftar jalur plugin Qt dengan daftar Anda; efektif bila dipanggil **sebelum** objek aplikasi dibuat **\[uji\]**. `setImportPathList(...)` — mengganti **seluruh** daftar jalur impor QML (bukan menambah), sehingga `QML2_IMPORT_PATH` dan `QML_IMPORT_PATH` tak berpengaruh **\[uji\]**. `qrc:/qt-project.org/imports` dipertahankan karena memuat modul bawaan yang disematkan Qt.
+
+**Kode tak tepercaya: proses terpisah dan sandbox OS.** Bila plugin berasal dari pihak yang tidak Anda percayai, jangan muat in-process. Bagi menjadi dua proses: UI yang tidak memuat plugin, dan *plugin-host* kecil yang memuatnya di dalam sandbox, berkomunikasi lewat protokol sederhana.
+
+```text
+ +--------------------------+   stdin/stdout (satu JSON per baris)   +--------------------------------+
+ | HOST (UI, hak pengguna)  | <------------------------------------> | plugin-host (proses anak)      |
+ | TIDAK memuat plugin      |                                        | memuat plugin tak tepercaya    |
+ | memvalidasi setiap balasan|                                       | di dalam SANDBOX OS            |
+ +--------------------------+                                        +--------------------------------+
+```
+
+Sandbox dengan `bubblewrap` (bentuk ini saya jalankan di Ubuntu; **di dalam sandbox `/home` dan `/root` tidak ada**, jadi plugin tak bisa membaca berkas pengguna **\[uji\]**; `--unshare-all` juga membuat namespace jaringan baru **\[dok\]**):
+
+```bash
+bwrap --unshare-all --die-with-parent \
+      --ro-bind /usr /usr \
+      --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink usr/bin /bin \
+      --proc /proc --dev /dev --tmpfs /tmp \
+      --ro-bind /opt/aplikasi/plugin-host /opt/aplikasi/plugin-host \
+      --ro-bind /opt/aplikasi/plugins /opt/aplikasi/plugins \
+      /opt/aplikasi/plugin-host --plugin /opt/aplikasi/plugins/libpluginjson.so
+```
+
+**Bedah kode:** `--unshare-all` — namespace baru untuk user, IPC, PID, jaringan, UTS, cgroup. `--die-with-parent` — sandbox mati bila host mati. `--ro-bind /usr /usr` — `/usr` terlihat tetapi hanya-baca. `--symlink usr/lib /lib` dan kawan-kawan — tata letak Arch (`/lib` dan `/lib64` menunjuk ke `usr/lib`; di Ubuntu `lib64` berada di `usr/lib64`) **\[dok: Arch Wiki\]**. `--proc`, `--dev`, `--tmpfs /tmp` — sistem berkas minimum. Dua `--ro-bind` terakhir — hanya program dan plugin itu yang terlihat, hanya-baca. Seluruh `/home` tidak di-*mount*, jadi tidak ada. Isi `plugin-host` (memuat satu plugin dan menjawab perintah JSON) **\[belum diuji lokal\]**.
+
+Alternatif tanpa alat tambahan: opsi pengerasan systemd **\[dok: Arch Wiki Systemd/Sandboxing, belum diuji lokal\]**:
+
+```bash
+systemd-run --user --pty -p NoNewPrivileges=yes -p PrivateTmp=yes \
+            -p ProtectSystem=strict -p ProtectHome=yes -p PrivateNetwork=yes \
+            /opt/aplikasi/plugin-host --plugin /opt/aplikasi/plugins/libpluginjson.so
+systemd-analyze security                  # skor pengerasan unit layanan
+```
+
+Catatan untuk **modul QML**: kode QML itu sendiri tidak dapat membaca atau menulis berkas lokal lewat `XMLHttpRequest` kecuali variabel `QML_XHR_ALLOW_FILE_READ` atau `QML_XHR_ALLOW_FILE_WRITE` bernilai 1 (galatnya menyebut variabel itu) **\[dok, sumber Qt\]**. Jangan menyalakannya untuk QML yang tidak Anda tulis sendiri.
+
+**Lapisan pertahanan (kegunaan setiap lapis):**
+
+| Lapisan | Mengatasi | Bukti |
+| --- | --- | --- |
+| Plugin di direktori milik root, tak dapat ditulis grup atau lain | Penimpaan berkas, TOCTOU | **\[uji, dok\]** |
+| `setLibraryPaths` dan `setImportPathList` | Pembajakan lewat lingkungan | **\[uji\]** |
+| Daftar izin hash atau tanda tangan | Plugin yang dimodifikasi | **\[uji\]** |
+| Metadata dibaca sebelum load | Eksekusi kode plugin yang akan ditolak | **\[uji\]** |
+| Muat saat start, bukan dari input pengguna | Pemuatan plugin sembarang | Praktik |
+| Kurangi hak sebelum memuat | Dampak bila plugin jahat | Praktik |
+| Proses terpisah + sandbox | Kode tak tepercaya | **\[uji\]** (isolasi berkas) |
+| Audit: `QT_DEBUG_PLUGINS`, `strace -e openat` | Mendeteksi pemuatan tak terduga | **\[dok\]** |
+| Rantai pasok: build dapat direproduksi, versi dipin, rilis bertanda tangan | Plugin tercemar di sumbernya | Praktik |
+
+**Opsi lain untuk logika yang sama:**
+
+| Pilihan | Kelebihan | Kekurangan |
+| --- | --- | --- |
+| Hash di daftar izin | Sederhana, tanpa infrastruktur | Perlu diperbarui tiap rilis plugin |
+| Tanda tangan digital (mis. GnuPG atau minisign) | Plugin baru tanpa ubah daftar | Perlu manajemen kunci **\[belum diuji lokal\]** |
+| Proses terpisah + IPC | Isolasi terkuat | Lebih lambat; desain protokol |
+| Plugin statis | Tak ada pemuatan runtime | Tak bisa ditambah tanpa build ulang |
+| Skrip dengan antarmuka sempit | Tak ada kode native | Tetap perlu sandbox bila tak tepercaya |
+
+**Praktik terbaik:**
+
+- Anggap **semua** plugin dinamis berbahaya sampai terbukti sebaliknya; rancang sistem agar kerusakannya terbatas.
+- Muat plugin dari **satu direktori** yang Anda tetapkan, bukan dari `libraryPaths()` bawaan atau input pengguna.
+- Jangan menghormati `QT_PLUGIN_PATH`, `QML2_IMPORT_PATH`, atau `LD_LIBRARY_PATH` pada aplikasi berhak tinggi.
+- Periksa metadata **sebelum** `instance()`; jangan percaya metadata sebagai bukti keamanan.
+- Catat setiap plugin yang dimuat (nama, hash, jalur) untuk audit.
+- Bila plugin berasal dari luar, gunakan proses terpisah dan sandbox; jalankan sandbox dengan hak serendah mungkin.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Plugin tak tepercaya berjalan dengan hak penuh | Dimuat in-process | Proses terpisah + sandbox |
+| Plugin ditolak tetapi sudah menjalankan kode | `instance()` dipanggil sebelum pemeriksaan | Metadata dan hash dulu **\[uji\]** |
+| Modul QML palsu terpakai | Env `QML2_IMPORT_PATH` berada sebelum jalur sistem | `setImportPathList` **\[uji\]** |
+| Plugin Qt dari direktori penyerang | `QT_PLUGIN_PATH` yang ada dipasang di depan | `setLibraryPaths` sebelum aplikasi dibuat **\[uji\]** |
+| Memuat plugin dari direktori yang bisa ditulis pengguna lain | Izin longgar | Pemeriksaan `jalurAman` **\[uji\]** |
+| Menyangka cek metadata adalah cek keamanan | Metadata ditulis plugin sendiri | Tambahkan hash atau tanda tangan **\[dok\]** |
+| Mengandalkan `AA_PluginApplication` | Tak berefek di Qt 6.4.2 | Pertahanan eksplisit di atas **\[uji\]** |
+
+**Referensi:** [QPluginLoader — Security considerations](https://doc.qt.io/qt-6/qpluginloader.html) · [QML Import Path](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [QQmlEngine](https://doc.qt.io/qt-6/qqmlengine.html) · [QCoreApplication](https://doc.qt.io/qt-6/qcoreapplication.html) · [Deploying Plugins](https://doc.qt.io/qt-6/deployment-plugins.html) · [Bubblewrap (Arch Wiki)](https://wiki.archlinux.org/title/Bubblewrap) · [bwrap(1)](https://man.archlinux.org/man/extra/bubblewrap/bwrap.1.en) · [Systemd/Sandboxing (Arch Wiki)](https://wiki.archlinux.org/title/Systemd/Sandboxing) · [systemd.exec(5)](https://www.freedesktop.org/software/systemd/man/systemd.exec.html)
+
+---
+
+### 14.3.6 Kapan tidak memakai plugin
+
+*Kearifan seorang insinyur: tahu kapan tidak menambah mekanisme.*
+
+**Apa dan mengapa.** Plugin adalah **biaya**: ABI yang rapuh (14.3.4), penempatan dan izin berkas (Modul 13.3), risiko keamanan (14.3.5), debugging lintas modul, dan waktu start. Gunakan plugin hanya bila ada **manfaat terukur**. Kesalahan umum dari kurikulum, «plugin untuk hal yang cukup dengan modul statis», lahir dari melewatkan pertanyaan ini.
+
+**Konsep dan filosofi.** Prinsip *monolitik, modular, abstrak, dan terkendali*: **satu biner dengan modul berantarmuka jelas** (*modular monolith*) memberi hampir semua manfaat modularitas tanpa biaya plugin. Ekstensibilitas runtime ditambahkan hanya pada titik yang benar-benar membutuhkannya.
+
+Tiga pertanyaan penentu:
+
+| Pertanyaan | Jika jawabannya «tidak» |
+| --- | --- |
+| 1. Adakah pihak yang harus menambah fitur **tanpa membangun ulang** aplikasi dan di luar jadwal rilis Anda? | Tak perlu plugin dinamis |
+| 2. Perlukah **memisahkan** dependensi yang berat, opsional, atau berlisensi berbeda? | Tak perlu memisahkan ke pustaka dinamis |
+| 3. Dapatkah Anda **menjamin saluran distribusi tepercaya** (izin, hash atau tanda tangan, 14.3.5)? | Jangan memuat plugin dinamis dari luar |
+
+```text
+ Perlu ekstensibilitas?
+ |
+ +-- Hanya tim Anda yang menambah fitur, ikut satu rilis? ----------------> MODUL STATIS: pustaka + antarmuka dalam satu build
+ |
+ +-- Pihak lain menambah fitur, kode TEPERCAYA, rilis berbeda? ----------> PLUGIN DINAMIS (QPluginLoader atau modul QML) + 14.3.5
+ |
+ +-- Pihak lain, kode TAK tepercaya? ------------------------------------> PROSES TERPISAH + sandbox + protokol (bukan plugin in-process)
+ |
+ +-- Hanya perilaku atau konfigurasi sederhana? -------------------------> DATA (JSON, TOML) atau skrip terbatas, bukan kode native
+```
+
+**Sintaks inti — modular monolith.** Modul-modul didaftarkan ke registri di dalam satu biner; kontraknya tetap `IEkspor` yang sama **\[belum diuji lokal\]**:
+
+```cpp
+#include <QHash>
+#include <functional>
+#include <memory>
+#include "iekspor.h"
+
+class RegistriEkspor
+{
+public:
+    using Pabrik = std::function<std::unique_ptr<IEkspor>()>;
+    static RegistriEkspor &instans() { static RegistriEkspor r; return r; }
+
+    void daftar(const QString &nama, Pabrik pabrik) { m_pabrik.insert(nama, std::move(pabrik)); }
+    std::unique_ptr<IEkspor> buat(const QString &nama) const
+    {
+        const auto it = m_pabrik.constFind(nama);
+        return it == m_pabrik.constEnd() ? nullptr : it.value()();
+    }
+
+private:
+    QHash<QString, Pabrik> m_pabrik;
+};
+```
+
+**Bedah kode:** `Pabrik` — fungsi yang membuat implementasi baru. `instans()` — satu registri untuk seluruh aplikasi. `daftar` — modul mendaftarkan dirinya saat start (dari kode aplikasi, bukan dari berkas luar). `buat` — meminta objek berdasarkan nama; mengembalikan `nullptr` bila tak ada. `std::unique_ptr<IEkspor>` — kepemilikan jelas, destruktor virtual pada antarmuka membuat penghapusan aman.
+
+**Opsi lain untuk logika yang sama:**
+
+| Bentuk | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Modul atau pustaka statis + antarmuka | Tanpa ABI dinamis, aman, mudah di-debug | Tak bisa ditambah tanpa build ulang | **Default** |
+| Plugin statis (`qt_add_plugin(... STATIC)`) | Mekanisme plugin Qt tanpa pemuatan runtime | Tetap perlu build ulang | Ingin pola plugin tanpa risiko runtime |
+| Plugin dinamis | Dapat ditambah tanpa build ulang | ABI, deploy, dan risiko keamanan | Ekosistem pihak ketiga tepercaya |
+| Proses terpisah | Isolasi kuat, bahasa bebas | Overhead IPC | Kode tak tepercaya |
+| Skrip atau data | Aman dan mudah | Terbatas kemampuannya | Konfigurasi dan perilaku sederhana |
+
+Catatan lisensi: bentuk penautan (statis atau dinamis) dapat memengaruhi kewajiban lisensi Qt di bawah LGPL. Periksa lisensi sebelum memutuskan (dibahas di Modul 14.7).
+
+**Praktik terbaik:**
+
+- Mulai dari modul statis; naik ke plugin dinamis hanya dengan alasan tertulis (siapa yang menambah, dan mengapa tanpa rebuild).
+- Bila memakai plugin, tulis **kontrak, aturan versi, dan model kepercayaan** sebelum menulis kode pemuat.
+- Pertahankan jalur *keluar*: rancang antarmuka sehingga implementasi bisa dipindah dari plugin ke modul statis atau ke proses terpisah tanpa mengubah pemakai.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Plugin hanya satu-satunya implementasi dan tak pernah ditambah pihak lain | Ekstensibilitas spekulatif | Jadikan modul statis |
+| Deploy rumit dan sering rusak (jalur, versi Qt) | Plugin untuk hal yang tak perlu dipisah | Statiskan, atau paketkan sebagai satu kesatuan (Modul 13.3) |
+| Kode pihak ketiga mengakses seluruh sistem | Plugin in-process untuk kode tak tepercaya | Proses terpisah dan sandbox (14.3.5) |
+
+**Referensi:** [How to Create Qt Plugins — static plugins](https://doc.qt.io/qt-6/plugins-howto.html) · [qt\_import\_plugins](https://doc.qt.io/qt-6/qt-import-plugins.html) · [Deploying Plugins](https://doc.qt.io/qt-6/deployment-plugins.html)
+
+---
+
+## Penutup Modul 14.3
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| Plugin | Kode yang dimuat saat runtime untuk memperluas aplikasi atau Qt |
+| Plugin modul QML | Plugin yang dimuat mesin QML saat `import`, mendaftarkan tipe |
+| Plugin C++ aplikasi | Plugin yang dimuat kode Anda lewat `QPluginLoader` |
+| `QPluginLoader` | Kelas pemuat plugin berformat Qt; membaca metadata dan memberi objek akar |
+| `Q_DECLARE_INTERFACE` | Mengumumkan antarmuka (dan IID-nya) ke sistem meta-objek |
+| `Q_PLUGIN_METADATA` | Menandai kelas akar plugin dan menanamkan IID serta berkas JSON |
+| `Q_INTERFACES` | Menyatakan kelas mengimplementasikan antarmuka tertentu |
+| IID | Pengenal antarmuka berversi, mis. `id.contoh.IEkspor/1.0` |
+| Metadata JSON | Data yang ditanam plugin dan dapat dibaca sebelum dimuat |
+| Objek akar (root component) | Instans pertama yang dibuat dari plugin saat dimuat |
+| Plugin statis | Plugin yang ditautkan ke biner; diambil lewat `Q_IMPORT_PLUGIN` atau `Q_IMPORT_QML_PLUGIN` |
+| `qmldir` | Berkas daftar isi modul QML (nama, plugin, tipe, versi) |
+| Jalur impor (import path) | Daftar direktori tempat mesin QML mencari modul |
+| Library path | Daftar direktori tempat Qt mencari plugin |
+| ABI | Kontrak biner: tata letak objek, vtable, konvensi pemanggilan |
+| TOCTOU | Celah antara pemeriksaan dan pemakaian, tempat berkas dapat diganti |
+| Daftar izin (allowlist) | Daftar hash atau identitas plugin yang boleh dimuat |
+| Sandbox | Pembatasan hak sebuah proses oleh OS (namespace, seccomp, dan lain-lain) |
+| Proses terpisah (out-of-process) | Menjalankan kode asing di proses lain dan berbicara lewat IPC |
+| Hak minimum (least privilege) | Memberi hanya akses yang dibutuhkan |
+| Permukaan serangan | Semua yang dapat disentuh pihak luar |
+
+### Latihan 15 menit (dari kurikulum)
+
+**Tugas.** Rancang (di atas kertas) antarmuka plugin untuk fitur ekspor di proyek Anda dan tentukan aturan versinya.
+
+**Contoh jawaban:**
+
+- **Antarmuka** `IEkspor` v1.0, IID `id.contoh.IEkspor/1.0`: `nama()` dan `ekspor(const QStringList &) const`. Tanpa data anggota, destruktor virtual.
+- **Metadata JSON** tiap plugin: `nama`, `versi`, `apiMin`, `apiMax`.
+- **Aturan versi:** (1) header antarmuka dibekukan per versi; perubahan apa pun pada fungsi virtual menghasilkan antarmuka baru (`IEkspor2`, IID `/2.0`); (2) `apiMin` dan `apiMax` menyatakan rentang API host yang didukung plugin, host menolak di luar rentang **sebelum** load; (3) fitur opsional baru ditambahkan lewat `kemampuan()` pada antarmuka berikutnya; (4) plugin dibangun dengan Qt dan mode build yang sama; (5) versi lama didukung sedikitnya dua rilis mayor setelah pengumuman penghentian.
+- **Aturan keamanan:** direktori `/usr/lib/<app>/plugins` milik root `0755`, berkas `0644`; daftar hash di `/usr/share/<app>/plugins.allow` milik root; metadata dibaca sebelum `instance()`; plugin pihak ketiga hanya lewat proses terpisah di sandbox.
+- **Uji cepat:** jalankan `lab143`, ubah satu byte pada salinan plugin lalu lihat penolakan hash; ubah IID lalu lihat penolakan sebelum kode berjalan.
+
+**Tantangan opsional:** tambahkan `IEkspor2` ke plugin CSV dan buat host memilih versi tertinggi; tulis `plugin-host` kecil yang memuat satu plugin dan menjawab perintah JSON di stdin, lalu jalankan di bawah `bwrap`.
+
+### Cek pemahaman, dengan jawaban
+
+1. **Mengapa direktori plugin harus dilindungi dari penulisan oleh pihak lain?** Karena memuat plugin berarti menjalankan kodenya dengan hak aplikasi: siapa pun yang dapat menaruh atau menimpa `.so` di direktori yang dicari mendapat eksekusi kode. Qt hanya memeriksa kompatibilitas, bukan asal-usul, dan pemeriksaan dengan pemuatan tidak atomik **\[dok\]**. Pada uji, direktori `0777` dan berkas `0666` ditolak **\[uji\]**.
+2. **Mengapa membaca `metaData()` sebelum `instance()`?** `instance()` menjalankan kode plugin (konstruktor statis) walau plugin akhirnya ditolak **\[uji\]**; `metaData()` tidak.
+3. **Mengapa tidak boleh menambah fungsi virtual ke `IEkspor` yang sudah dirilis?** Tata letak vtable berubah sehingga plugin lama dan host baru tidak sepakat; buat antarmuka baru dengan IID baru (penalaran ABI).
+4. **Apa risiko `QML2_IMPORT_PATH` dan `QT_PLUGIN_PATH` pada aplikasi berhak tinggi?** Keduanya menggeser pencarian: modul QML atau plugin penyerang dimuat lebih dulu **\[uji\]**. Tetapkan seluruh daftar dengan `setImportPathList` dan `setLibraryPaths`.
+5. **Kapan plugin statis lebih tepat daripada dinamis?** Bila tak perlu menambah fitur tanpa build ulang: deploy lebih sederhana dan permukaan serangan lebih kecil **\[dok\]**.
+6. **Mengapa kode plugin tak tepercaya harus berjalan di proses terpisah?** Qt tidak menyediakan sandbox; plugin in-process berhak penuh. Pembatasan hanya bisa diterapkan OS pada proses **\[dok, uji\]**.
+7. **Apa beda cek metadata dan cek keamanan?** Metadata ditulis plugin itu sendiri sehingga hanya menjawab kompatibilitas; keamanan butuh asal-usul yang dapat diverifikasi (izin, hash, tanda tangan) **\[dok\]**.
+8. **Kapan sebaiknya tidak memakai plugin?** Bila hanya tim Anda yang menambah fitur dalam satu rilis: pakai modul statis berantarmuka.
+
+### Jembatan ke modul berikutnya
+
+- **14.4:** pustaka UI dikemas sebagai modul QML (dinamis, statis, atau tertanam) dengan versi dan aturan kompatibilitas dari 14.3.4.
+- **14.5:** latihan membaca source Qt: `qpluginloader.cpp` dan `qqmlimport.cpp` menjelaskan persis cara plugin dan jalur impor diproses.
+- **14.6:** mengenali jalur ekstensi (plugin, modul, registrasi) yang sudah ada di proyek asing sebelum menambah mekanisme baru.
+
+### Catatan versi
+
+| Hal | Keterangan | Sumber |
+| --- | --- | --- |
+| `qrc:/qt/qml` dalam jalur impor bawaan | Sejak Qt 6.5 | **\[dok\]** |
+| `QML2_IMPORT_PATH` | Usang; gunakan `QML_IMPORT_PATH` | **\[dok\]** |
+| `Qt::AA_PluginApplication` menghilangkan jalur lingkungan | Tercantum di dokumentasi terbaru; tidak berefek di Qt 6.4.2 | **\[dok, uji\]** |
+| `qt_add_plugin`, `Q_IMPORT_QML_PLUGIN`, `QPluginLoader`, `setImportPathList`, `setLibraryPaths` | Bekerja seperti dijelaskan di Qt 6.4.2 | **\[uji\]** |
+| Seluruh uji | Qt 6.4.2, Linux (Ubuntu 24.04) | **\[uji\]** |
+
+### Referensi utama modul
+
+[How to Create Qt Plugins](https://doc.qt.io/qt-6/plugins-howto.html) · [QPluginLoader](https://doc.qt.io/qt-6/qpluginloader.html) · [Creating C++ Plugins for QML](https://doc.qt.io/qt-6/qtqml-modules-cppplugins.html) · [Module Definition qmldir Files](https://doc.qt.io/qt-6/qtqml-modules-qmldir.html) · [QML Import Path](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [qt\_add\_plugin](https://doc.qt.io/qt-6/qt-add-plugin.html) · [qt\_add\_qml\_module](https://doc.qt.io/qt-6/qt-add-qml-module.html) · [Deploying Plugins](https://doc.qt.io/qt-6/deployment-plugins.html) · [Bubblewrap (Arch Wiki)](https://wiki.archlinux.org/title/Bubblewrap) · [Systemd/Sandboxing (Arch Wiki)](https://wiki.archlinux.org/title/Systemd/Sandboxing)
+
+---
+
+*Anda kini bisa membuat aplikasi yang dapat diperluas, dan tahu kapan sebaiknya tidak. Terus berevolusi.*
+
+**Status:** Modul 14.3 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.4 — Membangun Pustaka UI dan Design System**.
 
 > - **[⬆️ Ke Atas](#)**
 > - **[⬅️ Sebelumnya][sebelumnya]**
