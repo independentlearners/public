@@ -3664,6 +3664,1142 @@ Catatan lisensi: bentuk penautan (statis atau dinamis) dapat memengaruhi kewajib
 
 **Status:** Modul 14.3 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.4 — Membangun Pustaka UI dan Design System**.
 
+---
+
+## Modul 14.4 — Membangun Pustaka UI dan Design System
+
+**Cara verifikasi modul ini.** Saya membangun proyek lab `lab144` (Qt 6.4.2): modul QML `Pustaka` berisi dua singleton token (`Palet`, `Tema`) dan tiga komponen (`Tombol`, `Kartu`, `Lencana`); **24 tes Qt Quick Test** (14 tes fungsi ditambah init dan cleanup bawaan) dijalankan dengan `qmltestrunner`; pemeriksaan aksesibilitas lewat `QAccessible` di C++; galeri dirender terang dan gelap lalu **gambarnya saya periksa**; `qmllint`, lint nilai mentah dengan `rg`, serta alat snapshot dan diff API berbasis `qmldom`. Label sama: **\[uji\]**, **\[dok\]** (dokumentasi Qt 6.12), **\[belum diuji lokal\]**.
+
+### Daftar isi modul
+
+1. **14.4.0** Lab: proyek pustaka dan alat pemeriksa *(TAMBAHAN)*
+2. **14.4.1** Prinsip desain API — `required property`, default property, kebergantungan
+3. **14.4.2** Modul pustaka dan token — tiga tingkat token, singleton, lint nilai mentah
+4. **14.4.3** Aksesibilitas bawaan — keyboard, fokus, `Accessible`, kontras
+5. **14.4.4** Tes per komponen — Qt Quick Test, tes token, tes visual
+6. **14.4.5** Dokumentasi dan galeri contoh — halaman per komponen, galeri, API otomatis
+7. **14.4.6** Versi dan pensiun fitur — semver, *breaking change*, `@Deprecated`, diff API
+8. **14.4.7** Peta keputusan pustaka UI *(TAMBAHAN)*
+9. **Penutup**: terminologi, latihan, cek pemahaman, referensi
+
+### Audit singkat sebelum memulai
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Tabel, baris Tema | «Token di singleton (Modul 5.3)» benar. Temuan uji: bila token dikelompokkan di dalam `QtObject` bersarang, `qmllint` memberi peringatan bahwa properti token tidak ditemukan pada tipe `QObject` (tipe statis hilang) **\[uji\]** | Pakai **dua singleton** (primitif dan semantik); dibahas di 14.4.2 |
+| 2 | Tabel, baris Tes | «Satu berkas per komponen» baik. Belum ada tes untuk **token** (kontras warna) dan tes **visual** (piksel) | Ditambahkan di 14.4.4 |
+| 3 | Tabel, baris Versi dan Cek pemahaman | Pertanyaan «apa itu *breaking change* pada komponen UI» belum punya definisi. Pada UI ada tiga jenis: API, perilaku, **visual** (ukuran implisit, warna token) | Didefinisikan di 14.4.6, lengkap dengan alat diff API otomatis |
+| 4 | Daftar isi | Belum ada mekanisme pensiun fitur. `@Deprecated` ternyata didukung engine dan `qmllint` di Qt 6.4.2 **\[uji\]** | Dibahas di 14.4.6 |
+| 5 | Kesalahan umum | Tiga butir benar. Tambahan dari uji: token disimpan di variabel JS, nilai mentah di komponen, kontras tak teruji, status «nonaktif» tak memakai `enabled` | Ditambahkan ke tabel kesalahan |
+| 6 | Latihan | Baik; saya sertakan contoh jawaban lengkap | Di Penutup |
+
+### Pembaruan daftar kurikulum Modul 14.4 (TAMBAHAN)
+
+```text
+14.4.0 Lab: proyek pustaka dan alat pemeriksa (baru) · 14.4.1 Prinsip desain API (required, default property, kebergantungan) · 14.4.2 Modul pustaka dan token (tiga tingkat token, singleton, lint nilai mentah) · 14.4.3 Aksesibilitas bawaan (Accessible, keyboard, kontras) · 14.4.4 Tes per komponen (Qt Quick Test, tes token, tes visual) · 14.4.5 Dokumentasi dan galeri contoh (halaman per komponen, galeri, API otomatis) · 14.4.6 Versi dan pensiun fitur (semver, breaking change, @Deprecated, diff API) · 14.4.7 Peta keputusan pustaka UI (baru)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengubah komponen-komponen lepas menjadi **produk**: pustaka yang dipakai banyak aplikasi dengan API stabil, tema terpusat, aksesibilitas bawaan, tes, dokumentasi, dan aturan versi. Ia adalah sintesis: Modul 5.1 (komponen sebagai API) dan 5.3 (tema dan singleton) memberi bahan; 9.2 (style Controls) dan 9.4 (aksesibilitas) memberi syarat; 12.3 dan 12.4 memberi tes; 14.1 dan 14.3 memberi tipe berkualitas dan cara mengemasnya.
+
+### Konsep kunci dan filosofi
+
+Pustaka UI adalah toko perabot dengan katalog: pembeli (pengembang lain) memilih dari katalog dan tidak membongkar pabrik. Katalog yang berubah-ubah merugikan semua pembeli. Karena itu setiap keputusan di modul ini menjawab: *apa yang dijanjikan kepada pemakai, dan bagaimana janji itu dijaga otomatis?*
+
+```text
+ APLIKASI
+    |  import Pustaka
+    v
+ KOMPONEN  (Tombol, Kartu, Lencana)   <- API STABIL: properti masuk, signal keluar
+    |  memakai
+    v
+ TOKEN SEMANTIK  (Tema)               <- keputusan desain: latar, teks, aksen, jarak
+    |  membaca
+    v
+ TOKEN PRIMITIF  (Palet)              <- nilai mentah: #2563eb, 8, 14
+
+ Aturan: panah hanya ke bawah. Aplikasi tidak menyentuh primitif; komponen tidak memuat nilai mentah.
+```
+
+Prinsip keamanan dan kualitas yang sama dengan modul sebelumnya berlaku: *batas yang jelas, pemeriksaan otomatis, dan tidak ada keadaan tersembunyi*. Di sini artinya: tes dan lint menjaga janji, bukan kedisiplinan manusia.
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Prasyarat | 5.1, 5.3 | Komponen sebagai API; tema dan singleton |
+| Prasyarat | 6.3 | Input lanjut dan kendali keyboard (fokus dan tombol) |
+| Prasyarat | 8.1, 8.3, 8.4 | Modul QML, CMake lanjutan, linting |
+| Prasyarat | 9.2, 9.4 | Style Controls; aksesibilitas |
+| Prasyarat | 12.2, 12.3, 12.4 | `qmllint`, Qt Quick Test, strategi pengujian |
+| Prasyarat | 14.1, 14.3 | Tipe kustom bertipe kuat; pengemasan dan versi modul |
+| Pendukung | 13.4 | Rekayasa perangkat lunak: git, changelog, rilis |
+| Penerus | 14.5 | Membaca source Qt: bagaimana Controls memecah template dan style |
+| Penerus | 14.6 | Memakai atau memperluas pustaka UI milik proyek lain |
+
+---
+
+### 14.4.0 Lab: proyek pustaka dan alat pemeriksa *(TAMBAHAN)*
+
+**Apa dan mengapa.** Satu proyek (`lab144`) memuat pustaka, tes, galeri, dan alat pemeriksa. Semuanya berjalan dari terminal dan cocok untuk CI.
+
+```text
+ lab144/
+ +-- CMakeLists.txt
+ +-- pustaka/ Palet.qml Tema.qml          token primitif dan semantik (singleton)
+ |            Tombol.qml Kartu.qml Lencana.qml    komponen
+ +-- tests/   tst_Tombol.qml tst_Tema.qml tst_Kartu.qml tst_Visual.qml tst_Anotasi.qml
+ +-- galeri/  Galeri.qml                  galeri contoh (juga bahan tes visual)
+ +-- uji144.cpp                           pemeriksa aksesibilitas dan perender galeri
+ +-- api-snapshot.sh api-diff.sh          snapshot dan diff API (14.4.6)
+```
+
+`CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(lab144 VERSION 1.0.0 LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Quick Test)
+qt_standard_project_setup()
+
+# singleton WAJIB ditandai SEBELUM qt_add_qml_module agar masuk ke qmldir
+set_source_files_properties(pustaka/Tema.qml pustaka/Palet.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_library(pustaka SHARED)
+qt_add_qml_module(pustaka
+    URI Pustaka
+    VERSION 1.0
+    QML_FILES pustaka/Palet.qml pustaka/Tema.qml pustaka/Tombol.qml pustaka/Kartu.qml pustaka/Lencana.qml
+    OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qml/Pustaka)
+target_link_libraries(pustaka PRIVATE Qt6::Quick)
+```
+
+**Bedah kode:** `project(lab144 VERSION 1.0.0 ...)` — versi proyek (satu sumber untuk rilis, 14.4.6). `QT_QML_SINGLETON_TYPE TRUE` — properti berkas yang membuat CMake menulis baris `singleton` di `qmldir`; tanpanya `pragma Singleton` di berkas QML tidak terdaftar sebagai singleton **\[uji\]**. `qt_add_library(pustaka SHARED)` lalu `qt_add_qml_module` — modul QML murni sebagai pustaka bersama (bentuk dinamis, 14.3.1). `OUTPUT_DIRECTORY` — folder modul yang dapat dimasukkan ke jalur impor.
+
+`qmldir` yang dihasilkan **\[uji\]**:
+
+```text
+module Pustaka
+linktarget pustakaplugin
+optional plugin pustakaplugin
+classname PustakaPlugin
+typeinfo pustaka.qmltypes
+prefer :/Pustaka/
+singleton Palet 1.0 pustaka/Palet.qml
+singleton Tema 1.0 pustaka/Tema.qml
+Tombol 1.0 pustaka/Tombol.qml
+Kartu 1.0 pustaka/Kartu.qml
+Lencana 1.0 pustaka/Lencana.qml
+```
+
+**Menjalankan** (Arch: `sudo pacman -S --needed jq ripgrep`; periksa `qmltestrunner`, `qmllint`, `qmldom` dengan `pacman -Ql qt6-declarative | rg 'bin/'`):
+
+```bash
+cmake -S . -B build -G Ninja && cmake --build build
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  qmltestrunner -import build/qml -input tests            # semua tes komponen
+cmake --build build --target pustaka_qmllint               # lint dengan info tipe pustaka
+bash cek-token.sh                                          # lint nilai mentah (14.4.2)
+./api-snapshot.sh pustaka > api/Pustaka-1.0.txt            # snapshot API (14.4.6)
+```
+
+| Alat | Fungsi |
+| --- | --- |
+| `qmltestrunner -import <jalur> -input <tes>` | Menjalankan berkas Qt Quick Test terhadap modul di jalur impor |
+| `QT_QPA_PLATFORM=offscreen` | Tanpa layar; cocok untuk CI |
+| `QT_QUICK_BACKEND=software` | Renderer software agar `grabImage` tak butuh GPU (tes visual) |
+| `qmllint -I build/qml` | Lint dengan pengetahuan tentang modul pustaka |
+| `qmldom -d berkas.qml` | Mencetak model kode QML sebagai JSON (bahan API otomatis) |
+| `rg` dan `jq` | Lint nilai mentah dan pengolah JSON |
+
+---
+
+### 14.4.1 Prinsip desain API
+
+*API yang baik terasa seperti kalimat yang tak mungkin salah baca.*
+
+**Apa dan mengapa.** API sebuah komponen adalah semua yang dapat disentuh pemakai: properti, signal, fungsi, default property, dan perilaku bawaannya. Setiap anggota publik adalah **janji**. Semakin sedikit dan semakin jelas, semakin mudah dijaga.
+
+**Konsep dan filosofi.** Aliran data satu arah: **properti masuk, signal keluar**. Pemakai memasang keadaan lewat properti; komponen melaporkan peristiwa lewat signal dan tidak mengubah keadaan milik pemakai. Dokumentasi konvensi QML memberi dasar: urutan deklarasi *id → properti → signal → fungsi JavaScript → properti objek → anak*; `required property` lebih baik daripada akses tak terkualifikasi karena lebih cepat, memungkinkan manusia dan perkakas menalar tipe, dan menghapus asumsi tentang lingkungan **\[dok\]**.
+
+| Prinsip | Praktik | Alasan |
+| --- | --- | --- |
+| Properti masuk, signal keluar | `teks`, `bahaya` masuk; `diklik()` keluar | Aliran data mudah dilacak |
+| Yang wajib dibuat `required` | `required property string teks` | Gagal cepat dengan pesan jelas **\[uji\]** |
+| Nilai bawaan yang aman | Semua properti opsional punya default | Pemakaian satu baris |
+| Keadaan keluar `readonly` | `readonly property bool tertekan` | Pemakai tak bisa menulisnya |
+| Slot lewat default property | `default property alias isi: badan.data` | Konten bebas tanpa membuka struktur dalam |
+| Pakai properti standar bila ada | `enabled`, bukan `aktif` buatan sendiri | Teknologi bantu dan perkakas mengenalinya (14.4.3) |
+| Tak bergantung pada aplikasi | Tanpa `parent.parent`, id luar, atau akses tak terkualifikasi | Komponen dapat dipakai di mana saja |
+| Ukuran implisit | `implicitWidth` dan `implicitHeight` dari token dan konten | Dasar tata letak; pemakai boleh menimpa |
+| Penamaan konsisten | Tanpa singkatan; signal bentuk lampau (`diklik`) | Tebakan pemakai benar |
+
+**Sintaks inti** — `pustaka/Tombol.qml`:
+
+```qml
+import QtQuick
+import Pustaka
+
+Item {
+    id: akar
+
+    // ---- API publik: properti masuk, signal keluar ----
+    required property string teks                  // wajib diisi pemakai
+    property bool bahaya: false                    // varian visual
+    signal diklik()
+
+    // ---- keadaan baca-saja ----
+    readonly property bool tertekan: area.pressed
+    readonly property bool melayang: area.containsMouse
+
+    implicitWidth: Math.max(Tema.tinggiKontrol * 2, label.implicitWidth + 2 * Tema.jarakL)
+    implicitHeight: Tema.tinggiKontrol
+    activeFocusOnTab: true
+    opacity: enabled ? 1 : 0.5                     // nonaktif = properti bawaan enabled
+
+    // ---- aksesibilitas bawaan (14.4.3) ----
+    Accessible.role: Accessible.Button
+    Accessible.name: teks
+    Accessible.focusable: true
+    Accessible.onPressAction: akar.klik()
+
+    function klik() { if (enabled) diklik() }
+    Keys.onSpacePressed: klik()
+    Keys.onReturnPressed: klik()
+
+    Rectangle {
+        anchors.fill: parent
+        radius: Tema.radius
+        color: akar.tertekan ? Qt.darker(dasar, 1.2) : dasar
+        readonly property color dasar: akar.bahaya ? Tema.bahaya : Tema.aksen
+        border.width: akar.activeFocus ? Tema.tebalFokus : 0
+        border.color: Tema.fokus
+    }
+    Text {
+        id: label
+        anchors.centerIn: parent
+        text: akar.teks
+        color: Tema.teksPadaAksen
+        font.pixelSize: Tema.ukuranFontDasar
+    }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: akar.klik()
+    }
+}
+```
+
+**Bedah kode, kata per kata:**
+
+- `import Pustaka` — komponen mengimpor modulnya sendiri untuk memakai singleton `Tema`.
+- `Item { id: akar` — akar komponen; `id` pertama sesuai konvensi, dan nama `akar` dipakai konsisten.
+- `required property string teks` — properti wajib: membuat `Tombol {}` tanpa `teks` gagal dengan galat **\[uji\]**.
+- `property bool bahaya: false` — varian dengan default aman. `signal diklik()` — peristiwa keluar.
+- `readonly property bool tertekan: area.pressed` — keadaan keluar yang diturunkan dari `MouseArea`; pemakai hanya boleh membaca.
+- `implicitWidth` / `implicitHeight` — ukuran bawaan dari token (`Tema.tinggiKontrol`) dan lebar teks; pemakai bebas menimpa `width` dan `height`.
+- `activeFocusOnTab: true` — dapat difokus dengan Tab (14.4.3). `opacity: enabled ? 1 : 0.5` — tampilan nonaktif mengikuti properti **bawaan** `enabled`.
+- `Accessible.*` — peran, nama, dan aksi untuk teknologi bantu (14.4.3).
+- `function klik()` — satu jalur klik untuk mouse, keyboard, dan aksesibilitas; menjaga `enabled`.
+- `Keys.onSpacePressed` / `onReturnPressed` — operasi dengan keyboard.
+- Warna, jarak, radius, dan font semuanya `Tema.*`: **tidak ada nilai mentah** (14.4.2).
+
+Komponen dengan slot (`pustaka/Kartu.qml`, potongan):
+
+```qml
+Rectangle {
+    id: akar
+    property string judul: ""
+    default property alias isi: badan.data         // anak yang ditulis di dalam Kartu masuk ke sini
+    // ...
+    Column { id: isiKolom /* ... */
+        Text { visible: akar.judul !== ""; text: akar.judul /* ... */ }
+        Column { id: badan; spacing: Tema.jarakS; width: parent.width }
+    }
+}
+```
+
+Pemakaian: `Kartu { judul: 'Ringkasan'; Text { text: '...' } Tombol { teks: 'Buka' } }`. **Bedah:** `default property alias isi: badan.data` — properti bawaan komponen adalah alias ke daftar anak `badan`; semua objek yang ditulis langsung di dalam `Kartu { }` masuk ke `badan` tanpa pemakai mengenal struktur dalamnya.
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+- `Tombol {}` tanpa `teks` gagal dengan `qrc:/Pustaka/pustaka/Tombol.qml:8:5: Required property teks was not initialized`; `qmllint` juga menandai penggunaan itu saat lint, sebelum runtime.
+- Tinggi implisit `Tombol` sama dengan `Tema.tinggiKontrol`; `Kartu` menampung dua anak lewat default property dan tingginya **tumbuh** saat isinya membesar.
+- Perubahan posisi dan ukuran di dalam *positioner* (`Column`) dihitung saat **polish**, bukan seketika, sehingga tes harus menunggu (`tryVerify` atau `waitForPolish`) **\[uji, dok\]**.
+
+**Opsi lain untuk logika yang sama:**
+
+| Pola API | Contoh | Kapan | Catatan |
+| --- | --- | --- | --- |
+| Properti + signal (ini) | `teks`, `diklik()` | Hampir semua komponen | Paling mudah dilacak dan diuji |
+| Properti bertipe `Component` | `property Component header` + `Loader` | Pemakai menyuplai tampilan sendiri | Fleksibel, API sedikit lebih rumit |
+| Fungsi imperatif | `open()`, `close()` | Aksi dengan efek, bukan keadaan | Jangan untuk keadaan yang bisa dijadikan properti |
+| Template Controls | `QtQuick.Templates` | Perilaku standar tanpa tampilan (Modul 9.2) | Lebih berat; mewarisi API Controls |
+| Properti terlampir untuk konfigurasi lintas komponen | mis. tema per subpohon | Tema yang berlaku untuk satu bagian UI | Dipakai Controls (`Material.theme`) **\[dok\]** |
+| Tipe C++ | Modul 14.1 | Logika berat atau butuh tipe kuat | Biaya build dan ABI |
+
+**Praktik terbaik:**
+
+- Setiap anggota publik adalah janji: tambahkan hanya bila perlu, hapus dengan prosedur (14.4.6).
+- Buat yang wajib `required`; beri default aman pada yang lain.
+- Pakai properti dan signal standar (`enabled`, `focus`, `clicked`) sebelum membuat sendiri.
+- Jangan menyentuh `parent`, id luar, atau global aplikasi dari dalam komponen; terima apa yang dibutuhkan lewat properti **\[dok: conventions\]**.
+- Ikuti urutan deklarasi konvensi QML agar tinjauan kode mudah.
+- Jangan mengekspos struktur dalam (id anak); hanya alias yang disengaja.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Komponen rusak di aplikasi lain | Bergantung pada struktur atau id aplikasi tertentu | Terima semuanya lewat properti **\[dok\]** |
+| Pemakai lupa mengisi properti penting | Dibiarkan opsional | `required property` **\[uji\]** |
+| Pemakai menulis ke keadaan keluar | Properti dibuka | `readonly property` |
+| Teknologi bantu tak tahu tombol nonaktif | Status buatan sendiri (`aktif`) | Pakai `enabled` bawaan (14.4.3) |
+| Tes lolos-gagal acak soal ukuran | Membaca `implicitHeight` sebelum polish | `tryVerify` atau `waitForPolish` **\[uji\]** |
+| API sulit diubah belakangan | Terlalu banyak anggota publik | Mulai kecil; tambah bila perlu |
+
+**Referensi:** [QML Coding Conventions](https://doc.qt.io/qt-6/qml-codingconventions.html) · [QML Object Attributes: required properties](https://doc.qt.io/qt-6/qtqml-syntax-objectattributes.html) · [Best Practices for QML and Qt Quick](https://doc.qt.io/qt-6/qtquick-bestpractices.html) · [Customizing Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-customize.html)
+
+---
+
+### 14.4.2 Modul pustaka dan token
+
+*Satu keputusan desain, ditulis sekali, berlaku di mana-mana.*
+
+**Apa dan mengapa.** *Design token* adalah nama untuk keputusan desain: warna, jarak, radius, tipografi, gerak. Komponen tidak menulis `#2563eb` atau `8`; ia menulis `Tema.aksen` dan `Tema.jarakS`. Dengan begitu mengganti merek, mode gelap, atau kerapatan cukup mengubah satu tempat. Token dikemas di modul QML yang sama dengan komponen (Modul 5.3 membahas dasar singleton; di sini kita mengaturnya sebagai sistem).
+
+**Konsep dan filosofi.** Tiga tingkat token, masing-masing dengan siapa yang boleh memakainya:
+
+| Tingkat | Contoh | Boleh dipakai oleh | Berubah ketika |
+| --- | --- | --- | --- |
+| Primitif (`Palet`) | `biru600 = #2563eb` | Hanya `Tema` | Merek atau palet berubah |
+| Semantik (`Tema`) | `aksen`, `teks`, `latar`, `jarakM` | Semua komponen | Mode atau tema berubah |
+| Komponen (lokal) | `dasar` di dalam `Tombol` | Komponen itu | Desain komponen berubah |
+
+Nama token menyatakan **peran**, bukan nilai: `aksen`, bukan `biru`. Karena itu mode gelap hanya memetakan ulang peran ke primitif lain.
+
+**Sintaks inti** — `pustaka/Palet.qml` (primitif) dan `pustaka/Tema.qml` (semantik), keduanya singleton:
+
+```qml
+// Palet.qml: token PRIMITIF. Hanya Tema.qml yang boleh membacanya.
+pragma Singleton
+import QtQuick
+
+QtObject {
+    readonly property color biru500: "#3b82f6"
+    readonly property color biru600: "#2563eb"
+    readonly property color biru700: "#1d4ed8"
+    readonly property color abu50: "#f9fafb"
+    readonly property color abu200: "#e5e7eb"
+    readonly property color abu700: "#374151"
+    readonly property color abu900: "#111827"
+    readonly property color putih: "#ffffff"
+    readonly property color merah600: "#dc2626"
+    readonly property color merah700: "#b91c1c"
+}
+```
+
+```qml
+// Tema.qml: token SEMANTIK. Inilah yang dipakai komponen.
+pragma Singleton
+import QtQuick
+import Pustaka
+
+QtObject {
+    property bool gelap: false
+
+    readonly property color latar: gelap ? Palet.abu900 : Palet.putih
+    readonly property color permukaan: gelap ? Palet.abu700 : Palet.abu50
+    readonly property color teks: gelap ? Palet.abu50 : Palet.abu900
+    readonly property color aksen: gelap ? Palet.biru700 : Palet.biru600
+    readonly property color teksPadaAksen: Palet.putih
+    readonly property color batas: gelap ? Palet.abu700 : Palet.abu200
+    readonly property color bahaya: gelap ? Palet.merah700 : Palet.merah600
+    readonly property color fokus: Palet.biru500
+
+    readonly property int jarakXs: 4
+    readonly property int jarakS: 8
+    readonly property int jarakM: 12
+    readonly property int jarakL: 16
+    readonly property int radius: 6
+    readonly property int tinggiKontrol: 36
+    readonly property int tebalFokus: 2
+    readonly property int ukuranFontDasar: 14
+    readonly property int durasiCepat: 120
+}
+```
+
+**Bedah kode, kata per kata:**
+
+- `pragma Singleton` — satu instans bersama per engine; diakses sebagai `Tema.aksen` tanpa membuat objek. Berkasnya harus ditandai `QT_QML_SINGLETON_TYPE` di CMake (14.4.0).
+- `QtObject` — akar tanpa visual; hanya menampung properti.
+- `readonly property color latar: gelap ? Palet.abu900 : Palet.putih` — **token semantik**: nilainya mengikuti mode `gelap` lewat ekspresi (binding), sehingga semua komponen otomatis berubah saat `Tema.gelap` diganti.
+- `readonly` — token tidak boleh ditulis dari luar; satu-satunya keadaan yang boleh diubah adalah `gelap`.
+- `property bool gelap` — keadaan **global**: semua jendela dalam satu engine berbagi satu mode. Untuk tema per bagian UI dibutuhkan properti terlampir seperti pada Controls (`Material.theme`) **\[dok\]**.
+- Skala `jarakXs` sampai `jarakL`, `radius`, `tinggiKontrol`, `durasiCepat` — ukuran dan gerak juga token, bukan angka lepas.
+
+**Jebakan desain awal \[uji\].** Token yang dikelompokkan di `QtObject` bersarang tampak rapi, tetapi menghilangkan tipe statis:
+
+```qml
+QtObject {
+    readonly property QtObject palet: QtObject { readonly property color abu900: "#111827" }
+    readonly property color teks: palet.abu900      // qmllint: properti abu900 tidak ditemukan pada tipe QObject
+}
+```
+
+`qmllint` memberi peringatan untuk **setiap** pemakaian token karena properti dari objek anonim tidak dikenal oleh tipe yang dideklarasikan (`QtObject`). Memisahkan primitif ke singleton sendiri (`Palet`) menghilangkan seluruh peringatan: modul lolos `qmllint` tanpa satu pun pesan **\[uji\]**.
+
+**Lint nilai mentah dari terminal** — `cek-token.sh`:
+
+```bash
+#!/usr/bin/env bash
+# Gagal bila komponen memuat nilai mentah (warna, jarak) atau membaca Palet langsung
+! rg -n --glob '!Tema.qml' --glob '!Palet.qml' \
+     -e '#[0-9a-fA-F]{3,8}\b' \
+     -e '"(red|blue|green|white|black|gray)"' \
+     -e '\b(spacing|margins|radius):\s*[0-9]+' \
+     -e 'Palet\.' pustaka
+```
+
+**Bedah kode:** `rg -n` — cari dengan nomor baris. `--glob '!Tema.qml'` — kecualikan berkas token itu sendiri. Pola pertama menangkap warna heksadesimal, kedua nama warna, ketiga jarak atau radius bernilai angka mentah, keempat pembacaan `Palet` di komponen. Tanda `!` di depan membalik kode keluar: **berhasil bila tidak ada temuan**, sehingga skrip ini bisa dipasang di CI. Pada uji saya, `pustaka/` bersih, sedangkan berkas contoh pelanggar (`color: "#ff0000"` dan `radius: 8`) langsung terdeteksi **\[uji\]**. Tambahkan pengecualian untuk nilai `0` bila perlu.
+
+**Mode gelap otomatis.** Sejak Qt 6.5 tersedia properti `QStyleHints::colorScheme` **\[dok, sumber Qt\]**; di QML, `Tema.gelap` dapat diikat ke skema sistem: `Tema.gelap = Qt.styleHints.colorScheme === Qt.Dark` **\[belum diuji lokal\]**. Di Qt 6.4.2 (yang saya uji) properti itu belum ada, jadi mode diatur manual.
+
+**Opsi lain untuk logika yang sama:**
+
+| Pendekatan | Kelebihan | Kekurangan |
+| --- | --- | --- |
+| Dua singleton, `Palet` dan `Tema` (ini) | Tipe statis; lint bersih **\[uji\]** | Dua berkas |
+| Satu singleton + komponen inline untuk kelompok | Satu berkas | **\[belum diuji lokal\]**; perkakas lebih rumit |
+| Properti terlampir untuk tema per subpohon | Bagian UI boleh berbeda mode | Lebih banyak kode; pola resmi Controls **\[dok\]** |
+| Token dari JSON lalu dibangkitkan ke QML | Satu sumber untuk banyak platform | Perlu pembangkit kode **\[belum diuji lokal\]** |
+| Style Qt Quick Controls (Modul 9.2) | Tema, font, palet lewat mekanisme resmi | Terikat pada Controls **\[dok\]** |
+
+**Praktik terbaik:**
+
+- Beri nama token menurut **peran**, bukan nilai.
+- Tiga tingkat, panah ke bawah saja; komponen hanya membaca token semantik.
+- Jaga token `readonly`; satu-satunya keadaan mutable adalah mode.
+- Jadikan ukuran dan durasi gerak token juga.
+- Pasang `cek-token.sh` dan `qmllint` di CI.
+- Jangan menyimpan token warna di variabel JavaScript lalu mengganti mode: nilainya **mengikuti properti** (semantik referensi, lihat 14.1.1); simpan sebagai string bila butuh salinan **\[uji\]**.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Warna atau jarak berbeda-beda antar komponen | Nilai mentah di komponen | `cek-token.sh` dan token **\[uji\]** |
+| `qmllint` penuh peringatan *property not found* | Token di `QtObject` bersarang | Pisahkan ke singleton **\[uji\]** |
+| Mode gelap tak berlaku pada satu komponen | Komponen memakai `Palet` langsung | Hanya baca `Tema`; lint `Palet\.` |
+| `Tema` tidak dikenal saat impor | Berkas belum ditandai singleton di CMake | `QT_QML_SINGLETON_TYPE TRUE` sebelum `qt_add_qml_module` **\[dok\]** |
+| Tes membandingkan warna tak konsisten | Warna disimpan di variabel JS lalu mode diganti | Salin dengan `String(...)` **\[uji\]** |
+| Teks sulit dibaca pada aksen tertentu | Kontras tak diuji | Tes kontras di 14.4.4 |
+
+**Referensi:** [qt\_add\_qml\_module](https://doc.qt.io/qt-6/qt-add-qml-module.html) · [Module Definition qmldir Files](https://doc.qt.io/qt-6/qtqml-modules-qmldir.html) · [Customizing Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-customize.html) · [qmllint](https://doc.qt.io/qt-6/qtqml-tooling-qmllint.html) · [WCAG 2.1: Contrast (Minimum)](https://www.w3.org/TR/WCAG21/#contrast-minimum)
+
+---
+
+### 14.4.3 Aksesibilitas bawaan
+
+*Antarmuka yang dapat dipakai semua orang adalah antarmuka yang lebih baik bagi semua orang.*
+
+**Apa dan mengapa.** Di pustaka, aksesibilitas bukan fitur tambahan melainkan **syarat dasar**: kalau komponen tidak aksesibel, **setiap** aplikasi yang memakainya ikut tidak aksesibel. Karena komponen dibuat sekali dan dipakai banyak kali, memperbaikinya di pustaka memperbaiki semuanya (Modul 9.4 membahas aksesibilitas di tingkat aplikasi).
+
+**Konsep dan filosofi.** Lima kriteria penerimaan untuk setiap komponen interaktif, masing-masing dengan cara uji otomatis:
+
+| Kriteria | Implementasi | Cara uji |
+| --- | --- | --- |
+| Dapat dioperasikan dengan keyboard | `activeFocusOnTab`, `Keys.onSpacePressed`, `Keys.onReturnPressed` | `keyClick` di Qt Quick Test **\[uji\]** |
+| Fokus terlihat | Garis tepi `Tema.fokus` saat `activeFocus` | Galeri dan tes visual |
+| Peran dan nama terbaca | `Accessible.role`, `Accessible.name` | Tes atribut dan `QAccessible` **\[uji\]** |
+| Aksi tersedia untuk teknologi bantu | `Accessible.onPressAction` | Daftar aksi di `QAccessible` **\[uji\]** |
+| Status nonaktif terbaca | Properti bawaan `enabled` | `QAccessible` (lihat catatan versi) |
+| Kontras cukup | Pasangan token teks dan latar | Tes kontras WCAG **\[uji\]** |
+
+Di Linux, teknologi bantu (mis. pembaca layar Orca) berbicara dengan aplikasi lewat AT-SPI; Qt menerjemahkan atribut `Accessible.*` menjadi antarmuka aksesibel yang dibaca di sana. Dokumentasi: nama (`Accessible.name`) harus singkat dan mudah dibaca; jenis kontrol sudah dinyatakan oleh `role` **\[dok\]**.
+
+**Sintaks inti.** Bagian aksesibilitas `Tombol.qml` (lengkapnya di 14.4.1):
+
+```qml
+activeFocusOnTab: true
+Accessible.role: Accessible.Button
+Accessible.name: teks
+Accessible.focusable: true
+Accessible.onPressAction: akar.klik()      // pembaca layar memicu klik lewat aksi Press
+Keys.onSpacePressed: klik()
+Keys.onReturnPressed: klik()
+// dan di dalam Rectangle: border.width: akar.activeFocus ? Tema.tebalFokus : 0
+```
+
+Pemeriksa dari C++ (`uji144.cpp`), mengambil antarmuka aksesibel yang dilihat teknologi bantu:
+
+```cpp
+QAccessible::setActive(true);
+QObject *t = view.rootObject()->findChild<QObject *>("tombolSimpan");
+QAccessibleInterface *i = QAccessible::queryAccessibleInterface(t);
+qInfo() << "role =" << i->role() << " nama =" << i->text(QAccessible::Name)
+        << " fokusable =" << i->state().focusable << " disabled =" << i->state().disabled;
+if (auto *a = i->actionInterface()) qInfo() << "aksi =" << a->actionNames();
+```
+
+**Bedah kode:** `QAccessible::setActive(true)` — menyalakan aksesibilitas agar antarmuka dibuat. `queryAccessibleInterface(obj)` — mengambil antarmuka aksesibel milik objek QML. `role()`, `text(QAccessible::Name)` — peran dan nama yang akan dibacakan. `state().focusable` / `disabled` — keadaan. `actionInterface()->actionNames()` — aksi yang dapat dipicu teknologi bantu.
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+- `role = QAccessible::Button`, `nama = "Simpan"`, `fokusable = 1`; aksi yang terbaca: `Press` dan `SetFocus` (`Press` tercantum dua kali pada versi ini).
+- Tes QML membuktikan `Space` dan `Enter` memicu `diklik`, klik pada item `enabled: false` tidak memicu apa pun, dan atribut `Accessible.role`/`name` terbaca.
+- **Catatan versi:** pada tombol `enabled: false`, antarmuka aksesibel melaporkan `disabled = 0` di Qt 6.4.2, padahal properti `enabled` bernilai salah. Kode sumber cabang pengembangan Qt menyetel `disabled = true` dan mencabut `focusable` bila item tidak enabled **\[dok, sumber Qt\]**. Perilaku berbeda antar versi: **uji aksesibilitas di versi Qt target Anda**.
+- Kontras (WCAG) dari tes token:
+
+| Pasangan | Terang | Gelap |
+| --- | --- | --- |
+| `teks` pada `latar` | 17,74 | 16,98 |
+| `teks` pada `permukaan` | 16,98 | 9,86 |
+| `teksPadaAksen` pada `aksen` | 5,17 | 6,70 |
+| `teksPadaAksen` pada `bahaya` | 4,83 | 6,47 |
+
+Semuanya di atas 4,5:1 (batas WCAG AA untuk teks normal). Contoh pelajaran: aksen mode gelap semula `biru500` (`#3b82f6`); putih di atasnya hanya **3,68:1** dan akan **gagal**, sehingga dipilih `biru700` (6,70:1) **\[uji\]**.
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| Atribut `Accessible.*` di komponen sendiri (ini) | Komponen buatan sendiri | Anda bertanggung jawab atas semua kriteria |
+| Berdiri di atas template Controls | Perilaku dan aksesibilitas standar | Mewarisi API Controls (Modul 9.2) **\[dok\]** |
+| Uji manual dengan pembaca layar (Orca) | Sebelum rilis | Melengkapi, bukan menggantikan, uji otomatis **\[belum diuji lokal\]** |
+| Pemeriksa `QAccessible` di C++ (ini) | Uji otomatis di CI | Perilaku bisa berbeda antar versi Qt **\[uji\]** |
+
+**Praktik terbaik:**
+
+- Jadikan lima kriteria sebagai **definisi selesai** sebuah komponen.
+- Pakai properti bawaan (`enabled`, `focus`, `activeFocusOnTab`) agar teknologi bantu mengenalinya.
+- Nama aksesibel singkat; jangan mengulang jenis kontrol («Tombol Simpan»).
+- Jangan menyampaikan informasi hanya lewat warna; tambahkan teks atau ikon.
+- Tetapkan kontras **di token**, uji otomatis di setiap mode.
+- Uji di versi Qt yang Anda rilis; antarmuka aksesibel bisa berbeda antar versi **\[uji\]**.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Komponen tak bisa dipakai tanpa mouse | Hanya `MouseArea` | Fokus Tab plus `Keys.*` **\[uji\]** |
+| Pengguna keyboard tak tahu posisi fokus | Fokus tak digambar | Garis tepi `Tema.fokus` |
+| Pembaca layar membacakan «Tombol Tombol Simpan» | Nama mengulang jenis kontrol | Nama saja: `Simpan` **\[dok\]** |
+| Status nonaktif tak terbaca | Status buatan sendiri | `enabled` bawaan; uji di versi target **\[uji\]** |
+| Teks sulit dibaca di mode tertentu | Kontras tak dijaga | Tes kontras per mode **\[uji\]** |
+| Hanya warna yang membedakan varian | Varian `bahaya` hanya merah | Tambahkan teks atau ikon |
+
+**Referensi:** [Accessible QML Type](https://doc.qt.io/qt-6/qml-qtquick-accessible.html) · [Accessibility for Qt Quick Applications](https://doc.qt.io/qt-6/accessible-qtquick.html) · [QAccessible](https://doc.qt.io/qt-6/qaccessible.html) · [WCAG 2.1: Contrast (Minimum)](https://www.w3.org/TR/WCAG21/#contrast-minimum)
+
+---
+
+### 14.4.4 Tes per komponen
+
+*Tes adalah janji yang bisa dijalankan.*
+
+**Apa dan mengapa.** Tes menjaga tiga jenis janji: **kontrak** (API: `required`, default property, ukuran implisit), **perilaku** (klik, keyboard, signal), dan **visual** (warna token, tampilan tiap mode). Aturan kurikulum tetap: satu berkas Qt Quick Test per komponen; di pustaka ditambah satu berkas untuk **token** dan satu untuk **visual** (Modul 12.3 membahas dasar Qt Quick Test).
+
+**Konsep dan filosofi.** Tes yang baik menguji **kontrak, bukan implementasi**: ia tetap hijau saat Anda merombak isi komponen dan memerah saat janji dilanggar. Karena `Tema` adalah singleton global, setiap tes harus mengembalikan keadaan global ke kondisi awal.
+
+| Berkas | Menjaga | Contoh |
+| --- | --- | --- |
+| `tst_Tombol.qml` | Kontrak dan perilaku `Tombol` | `required`, klik, keyboard, nonaktif, atribut aksesibilitas |
+| `tst_Kartu.qml` | Default property dan ukuran implisit | Anak masuk ke `isi`; tinggi tumbuh |
+| `tst_Tema.qml` | Token | Kontras WCAG semua pasangan, di kedua mode |
+| `tst_Visual.qml` | Tampilan | Warna latar tombol terang dan gelap lewat piksel |
+| `tst_Anotasi.qml` | Engine menerima `@Deprecated` | Lihat 14.4.6 |
+
+**Sintaks inti** — `tests/tst_Tombol.qml`:
+
+```qml
+import QtQuick
+import QtTest
+import Pustaka
+
+TestCase {
+    id: tc
+    name: 'Tombol'
+    when: windowShown
+    width: 240; height: 120
+    visible: true
+
+    Component { id: fabrik; Tombol { teks: 'Simpan' } }
+    SignalSpy { id: spy; signalName: 'diklik' }
+
+    function init() { Tema.gelap = false }          // kembalikan keadaan global sebelum SETIAP tes
+
+    function test_ukuran_implisit_mengikuti_token() {
+        const t = createTemporaryObject(fabrik, tc)
+        compare(t.implicitHeight, Tema.tinggiKontrol)
+        verify(t.implicitWidth >= Tema.tinggiKontrol * 2)
+    }
+    function test_klik_mouse_memancarkan_sinyal() {
+        const t = createTemporaryObject(fabrik, tc)
+        spy.target = t; spy.clear()
+        mouseClick(t)
+        compare(spy.count, 1)
+    }
+    function test_nonaktif_tidak_memancarkan_sinyal() {
+        const t = createTemporaryObject(fabrik, tc, { enabled: false })
+        spy.target = t; spy.clear()
+        mouseClick(t)
+        compare(spy.count, 0)
+    }
+    function test_keyboard_spasi_dan_enter() {
+        const t = createTemporaryObject(fabrik, tc)
+        t.forceActiveFocus()
+        spy.target = t; spy.clear()
+        keyClick(Qt.Key_Space)
+        keyClick(Qt.Key_Return)
+        compare(spy.count, 2)
+    }
+    function test_aksesibilitas_atribut() {
+        const t = createTemporaryObject(fabrik, tc)
+        compare(t.Accessible.role, Accessible.Button)
+        compare(t.Accessible.name, 'Simpan')
+        verify(t.Accessible.focusable)
+    }
+    function test_teks_wajib() {
+        let pesan = ''
+        try { Qt.createQmlObject('import Pustaka\nTombol {}', tc, 'tanpa_teks.qml') } catch (e) { pesan = String(e) }
+        verify(pesan.indexOf('Required property teks was not initialized') >= 0)
+    }
+}
+```
+
+**Bedah kode, kata per kata:**
+
+- `TestCase` — akar satu berkas tes; `name` muncul di laporan. `when: windowShown` — tes baru berjalan setelah jendela tampil, wajib agar event mouse dan keyboard sampai **\[dok\]**. `visible: true` — `TestCase` adalah item sehingga dapat menampung objek uji.
+- `Component { id: fabrik; Tombol {...} }` — «pabrik» objek uji; `createTemporaryObject(fabrik, tc, {sifat})` membuat objek baru untuk satu tes dan **menghancurkannya otomatis** sesudah fungsi tes selesai **\[dok\]**.
+- `SignalSpy { signalName: 'diklik' }` — pencacah emisi signal; `spy.target`, `spy.clear()`, `spy.count`.
+- `init()` — dijalankan sebelum **setiap** fungsi tes; di sini mengembalikan `Tema.gelap` ke `false` **\[dok\]**.
+- `mouseClick(t)` — klik di tengah item; `keyClick(Qt.Key_Space)` — menekan tombol pada item yang sedang fokus (karena itu `forceActiveFocus()`).
+- `compare(a, b)` — sama persis atau gagal dengan pesan nilai; `verify(kondisi)` — kondisi benar.
+- `createTemporaryObject(fabrik, tc, { enabled: false })` — objek langsung nonaktif; klik tidak boleh memicu signal.
+- `Qt.createQmlObject(sumber, induk, url)` — membuat objek dari teks QML; kegagalan melempar galat berisi pesan, yang diperiksa isinya.
+
+**Tes token** — kontras WCAG dari token, di kedua mode (`tests/tst_Tema.qml`, potongan):
+
+```qml
+function lin(c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+function lum(w) { return 0.2126 * lin(w.r) + 0.7152 * lin(w.g) + 0.0722 * lin(w.b) }
+function kontras(a, b) {
+    const la = lum(a), lb = lum(b)
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+function test_kontras_teks_dasar_AA_terang_dan_gelap() {
+    for (const gelap of [false, true]) {
+        Tema.gelap = gelap
+        verify(kontras(Tema.teks, Tema.latar) >= 4.5)
+        verify(kontras(Tema.teksPadaAksen, Tema.aksen) >= 4.5)
+        // ... pasangan lain
+    }
+    Tema.gelap = false
+}
+```
+
+**Bedah:** `lin(c)` — linearisasi kanal warna sRGB; `lum(w)` — luminans relatif (bobot 0,2126, 0,7152, 0,0722); `kontras(a, b)` — rasio `(terang + 0,05) / (gelap + 0,05)`; ambang 4,5 adalah batas WCAG AA untuk teks normal. Tes ini menemukan masalah **sebelum desainer atau pengguna**: dengan aksen gelap `biru500`, putih di atasnya hanya 3,68:1 dan tes akan memerah **\[uji\]**.
+
+**Tes visual** — membaca piksel hasil render (`tests/tst_Visual.qml`, potongan):
+
+```qml
+function test_warna_latar_tombol_terang_dan_gelap() {
+    const t = createTemporaryObject(fabrik, tc)         // Tombol { teks: 'Simpan'; width: 120; height: 36 }
+    for (const gelap of [false, true]) {
+        Tema.gelap = gelap
+        wait(50)                                         // beri waktu binding dan render
+        const img = grabImage(t)
+        const p = Qt.rgba(img.red(4, 18) / 255, img.green(4, 18) / 255, img.blue(4, 18) / 255, 1)
+        verify(Math.abs(p.r - Tema.aksen.r) < 0.03 && Math.abs(p.g - Tema.aksen.g) < 0.03 && Math.abs(p.b - Tema.aksen.b) < 0.03)
+    }
+    Tema.gelap = false
+}
+```
+
+**Bedah:** `grabImage(t)` — menangkap tampilan item sebagai gambar; `img.red(x, y)` — kanal merah piksel (0 sampai 255); `(4, 18)` — piksel di dalam tombol, jauh dari teks; toleransi 0,03 mengabsorbsi pembulatan. Dijalankan dengan `QT_QUICK_BACKEND=software` agar tak butuh GPU **\[uji\]**.
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+```text
+Totals: 24 passed, 0 failed, 0 skipped, 0 blacklisted, 246ms
+```
+
+Dua kegagalan nyata selama pengembangan tes dan pelajarannya:
+
+- Tes `Kartu` membaca `implicitHeight` segera setelah mengubah tinggi anak dan gagal: posisi dalam `Column` dihitung saat *polish*. Perbaikan: `tryVerify(function () { return k.implicitHeight > sebelum })` (atau `waitForPolish`) **\[uji, dok\]**.
+- Tes `Tema` menyimpan `const t1 = Tema.latar`, mengganti mode, lalu membandingkan: **gagal**, karena nilai `color` di JavaScript berperilaku sebagai **referensi** ke properti (14.1.1). Perbaikan: simpan salinan string, `String(Tema.latar)` **\[uji\]**.
+
+Menjalankan dari CMake/CTest (perintahnya diuji; pembungkus CTest **\[belum diuji lokal\]**):
+
+```cmake
+enable_testing()
+add_test(NAME pustaka_qml
+         COMMAND qmltestrunner -import ${CMAKE_BINARY_DIR}/qml -input ${CMAKE_SOURCE_DIR}/tests)
+set_tests_properties(pustaka_qml PROPERTIES
+         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+```
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| `qmltestrunner` (ini) | Tes QML murni, cepat, tanpa C++ | Pastikan ada di `PATH` (Arch: `/usr/lib/qt6/bin`) |
+| `QUICK_TEST_MAIN` dengan `Qt6::QuickTest` | Satu executable, integrasi CTest, penyiapan engine kustom | **\[dok, belum diuji lokal\]** |
+| QtTest C++ | Aksesibilitas, rendering, akses internal | Lihat `uji144.cpp` |
+| Perbandingan screenshot dengan baseline | Regresi visual menyeluruh | Render software terbukti identik byte-per-byte pada mesin yang sama (14.4.5); font OS berbeda menuntut baseline per lingkungan |
+| Uji manual | Eksplorasi dan rasa pakai | Tidak terulang; pelengkap |
+
+**Praktik terbaik:**
+
+- Satu berkas per komponen; nama fungsi menyatakan perilaku (`test_klik_mouse_memancarkan_sinyal`).
+- Uji **kontrak**: `required`, default property, ukuran implisit, atribut aksesibilitas.
+- Kembalikan keadaan global di `init()` atau `cleanup()`; jangan mengandalkan urutan tes.
+- Uji **kedua mode** (terang dan gelap) untuk token dan visual.
+- Tunggu kejadian asinkron dengan `tryVerify`, `waitForPolish`, atau `wait` pendek, bukan `sleep` panjang.
+- Jalankan headless di CI dengan backend software.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Tes saling memengaruhi | Keadaan singleton global tak dikembalikan | `init()` atau `cleanup()` **\[uji\]** |
+| Event mouse atau keyboard tak sampai | Jendela belum tampil | `when: windowShown`, `visible: true` **\[dok\]** |
+| Perbandingan warna aneh | Warna disimpan sebagai referensi | Simpan `String(...)` **\[uji\]** |
+| Ukuran terbaca lama | Belum polish | `tryVerify` atau `waitForPolish` **\[uji\]** |
+| Tes visual gagal acak | GPU dan font berbeda antar mesin | Backend software, tolerans kecil, baseline per lingkungan |
+| Tes bergantung implementasi | Menguji id anak atau struktur dalam | Uji hanya API publik |
+
+**Referensi:** [TestCase QML Type](https://doc.qt.io/qt-6/qml-qttest-testcase.html) · [Qt Test QML module](https://doc.qt.io/qt-6/qttest-qmlmodule.html) · [Qt Quick Accessible](https://doc.qt.io/qt-6/qml-qtquick-accessible.html) · [WCAG 2.1: Contrast (Minimum)](https://www.w3.org/TR/WCAG21/#contrast-minimum)
+
+---
+
+### 14.4.5 Dokumentasi dan galeri contoh
+
+*Dokumentasi yang bisa dijalankan tidak pernah usang diam-diam.*
+
+**Apa dan mengapa.** Pemakai pustaka membutuhkan dua hal: **halaman per komponen** (tujuan, API, contoh, aksesibilitas, versi) dan **galeri contoh** (aplikasi kecil yang menampilkan semua komponen dan variannya). Tanpa contoh, pemakai menebak, dan tebakan itu menjadi dukungan teknis yang mahal.
+
+**Konsep dan filosofi.** Dokumentasi yang ditulis tangan menyimpang dari kode; dokumentasi yang **dibangkitkan atau dijalankan** tidak. Karena itu: tabel API dibangkitkan dari kode, dan galeri dijalankan oleh CI sebagai tes sekaligus bahan tinjauan desain.
+
+Templat halaman komponen (Markdown):
+
+```markdown
+# Tombol
+**Tujuan.** Memicu satu aksi.   **Sejak:** 1.0
+
+## API            <- tabel dibangkitkan dari kode (di bawah)
+## Aksesibilitas   <- peran, nama, keyboard, kontras
+## Contoh          <- potongan QML yang bisa disalin
+## Catatan versi   <- perubahan per versi, status deprecated
+```
+
+**Tabel API otomatis** — `api-md.sh` memakai `qmldom` untuk membaca kode, lalu `jq` untuk menyusun tabel:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+qmldom -d "$1" 2>/dev/null | jq -r '
+  .currentItem.components[""][0].objects[0] as $o
+  | "| Properti | Tipe | Wajib | Baca-saja | Default property |",
+    "| --- | --- | --- | --- | --- |",
+    ($o.propertyDefs | to_entries[]
+      | "| `\(.key)` | `\(.value[0].typeName)` | \(if .value[0].isRequired then "ya" else "tidak" end) | \(if .value[0].isReadonly then "ya" else "tidak" end) | \(if .value[0].isDefaultMember then "ya" else "tidak" end) |"),
+    "", "| Signal |", "| --- |",
+    (($o.methods // {}) | to_entries[] | select(.value[0].methodType == 0) | "| `\(.key)` |")'
+```
+
+**Bedah kode:** `qmldom -d berkas.qml` — mencetak model kode QML sebagai JSON (`-d` = dump). `jq -r` — mengolah JSON dan mencetak teks mentah. `.currentItem.components[""][0].objects[0]` — objek akar berkas. `propertyDefs` — semua properti yang dideklarasikan (nama, `typeName`, `isRequired`, `isReadonly`, `isDefaultMember`). `methods` dengan `methodType == 0` — signal. Hasil nyata untuk `Tombol.qml` **\[uji\]**:
+
+```text
+| Properti | Tipe | Wajib | Baca-saja | Default property |
+| --- | --- | --- | --- | --- |
+| `bahaya` | `bool` | tidak | tidak | tidak |
+| `melayang` | `bool` | tidak | ya | tidak |
+| `teks` | `string` | ya | tidak | tidak |
+| `tertekan` | `bool` | tidak | ya | tidak |
+
+| Signal |
+| --- |
+| `diklik` |
+```
+
+Untuk `Kartu.qml` alat yang sama menemukan `isi` bertipe `alias` dan bertanda *default property*, serta `judul`.
+
+**Galeri contoh** — `galeri/Galeri.qml` (potongan):
+
+```qml
+import QtQuick
+import Pustaka
+
+Rectangle {
+    width: 560; height: 300
+    color: Tema.latar
+    property bool modeGelap: false
+    onModeGelapChanged: Tema.gelap = modeGelap
+
+    Column {
+        anchors { fill: parent; margins: Tema.jarakL }
+        spacing: Tema.jarakL
+        Row {
+            spacing: Tema.jarakM
+            Tombol { objectName: 'tombolSimpan'; teks: 'Simpan' }
+            Tombol { teks: 'Hapus'; bahaya: true }
+            Tombol { objectName: 'tombolNonaktif'; teks: 'Nonaktif'; enabled: false }
+        }
+        Row { spacing: Tema.jarakM; Lencana { teks: 'Baru' } Lencana { teks: 'Gagal'; bahaya: true } }
+        Kartu { width: 320; judul: 'Ringkasan'; Text { text: 'Isi masuk lewat default property.'; color: Tema.teks } }
+    }
+}
+```
+
+Render galeri ke PNG dari terminal (perender `uji144`, mode terang atau gelap):
+
+```bash
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  PUSTAKA_QML_DIR=build/qml GALERI_QML=galeri/Galeri.qml \
+  ./build/uji144 galeri galeri_terang.png terang
+```
+
+**\[uji\]** Galeri terang dan gelap saya render lalu **periksa gambarnya**: tombol biasa berwarna aksen, tombol *Hapus* merah, tombol nonaktif tampak pudar, lencana berbentuk kapsul, kartu berlatar permukaan dengan teks terbaca, dan di mode gelap seluruh warna beralih tanpa komponen yang terlewat. Render dengan backend software **identik byte-per-byte** pada dua kali jalan di mesin yang sama, sehingga cocok sebagai baseline regresi visual.
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| Markdown per komponen + galeri (ini) | Pustaka internal atau kecil | Mudah dibaca di repositori dan terminal |
+| `qdoc` dengan komentar `\qmltype` | Dokumentasi bergaya Qt (situs HTML) | Komentar tepat di atas deklarasi di berkas `.qml`; `\inqmlmodule` mengikat tipe ke modul **\[dok\]** |
+| Tabel API dibangkitkan (`qmldom`) | Mencegah tabel menyimpang dari kode | Deskripsi tetap ditulis manusia |
+| Galeri sebagai tes visual di CI | Mendeteksi regresi tampilan | Baseline per lingkungan (font) |
+| Alat desain lain | Kolaborasi dengan desainer | Di luar cakupan modul ini |
+
+**Praktik terbaik:**
+
+- Setiap komponen punya contoh minimal yang bisa disalin dan dijalankan.
+- Galeri menampilkan **setiap varian dan keadaan**: normal, hover, fokus, nonaktif, bahaya, mode gelap.
+- Bangkitkan tabel API dari kode; tulis tangan hanya deskripsi dan alasan desain.
+- Cantumkan «Sejak versi» dan status *deprecated* di setiap halaman.
+- Jalankan galeri di CI agar contoh yang rusak langsung terlihat.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Pemakai menebak cara memakai komponen | Tak ada contoh | Halaman per komponen dengan contoh |
+| Tabel API tak sesuai kode | Ditulis tangan | Bangkitkan dengan `qmldom` dan `jq` **\[uji\]** |
+| Contoh di dokumentasi tidak jalan | Tak pernah dijalankan | Jadikan galeri bagian CI |
+| Varian tertentu tak terdokumentasi | Galeri hanya keadaan normal | Daftar keadaan sebagai kriteria selesai |
+| Baseline visual gagal di mesin lain | Font dan renderer berbeda | Baseline per lingkungan, backend software |
+
+**Referensi:** [Categories of Documentation (QDoc, QML types)](https://doc.qt.io/qt-6/qdoc-categories.html) · [QML Documentation Style](https://doc.qt.io/qt-6.11/qtwritingstyle-qml.html) · [Keep a Changelog](https://keepachangelog.com/) · [Best Practices for QML and Qt Quick](https://doc.qt.io/qt-6/qtquick-bestpractices.html)
+
+---
+
+### 14.4.6 Versi dan pensiun fitur
+
+*Perubahan yang diumumkan adalah perubahan yang dihormati.*
+
+**Apa dan mengapa.** Pustaka hidup lintas rilis. Pemakai perlu tahu **apa yang berubah**, **kapan harus bertindak**, dan **apakah aman menaikkan versi**. Empat alat menjawabnya: *semantic versioning* (angka versi yang bermakna), definisi **breaking change** untuk UI, prosedur **pensiun fitur**, dan **otomatisasi** yang menjaga semuanya.
+
+**Konsep dan filosofi.** Semantic Versioning memberi arti pada `MAJOR.MINOR.PATCH`: MAJOR naik bila ada perubahan tak kompatibel, MINOR bila ada fitur baru yang kompatibel, PATCH bila ada perbaikan yang kompatibel ([semver.org](https://semver.org/)). Untuk **komponen UI**, «tak kompatibel» punya tiga dimensi, bukan satu:
+
+| Dimensi | Breaking (naikkan MAJOR) | Bukan breaking |
+| --- | --- | --- |
+| **API** | Menghapus atau mengganti nama properti, signal, atau komponen; mengubah tipe; menjadikan properti `required`; mengubah arti parameter | Menambah properti opsional atau komponen baru |
+| **Perilaku** | Mengubah nilai bawaan yang memengaruhi logika; mengubah urutan fokus; signal tak lagi terpancar pada kasus yang dulu terpancar | Memperbaiki bug yang jelas menyalahi dokumentasi |
+| **Visual** | Mengubah ukuran implisit (tata letak pemakai bergeser); menghapus atau mengganti nama token publik | Mengubah nilai token yang dijanjikan hanya sebagai «tema», atau memperbaiki kontras (PATCH, diumumkan di changelog) |
+
+Kunci kebijakan: **tentukan dan tuliskan apa yang dijanjikan**. Ukuran implisit dan nama token publik dijanjikan; detail piksel di dalam komponen tidak.
+
+Sumber versi sebaiknya satu dan terhubung: `project(lab144 VERSION 1.0.0 ...)` di CMake, `VERSION 1.0` pada `qt_add_qml_module` (versi impor modul QML hanya `major.minor`, 14.3.4), tag `git`, dan berkas `CHANGELOG.md`.
+
+**Prosedur pensiun fitur.** Jangan menghapus sebelum memperingatkan:
+
+```text
+ v1.4  (MINOR)   label dihentikan: ditandai @Deprecated, teks menggantikannya, dicatat di changelog (Deprecated)
+ v1.5 .. v1.9    label TETAP berfungsi; qmllint memperingatkan setiap pemakai
+ v2.0  (MAJOR)   label dihapus; dicatat di changelog (Removed) disertai panduan migrasi
+```
+
+**Sintaks inti — anotasi `@Deprecated`** (diuji di Qt 6.4.2):
+
+```qml
+// Antiga.qml (di pustaka)
+import QtQuick
+Item {
+    @Deprecated { reason: "Gunakan teks" }
+    property string label: ""
+    property string teks: ""
+}
+```
+
+```qml
+// kode pemakai
+import QtQuick
+Antiga { label: "x" }
+```
+
+**Bedah kode:** `@Deprecated { reason: "..." }` — anotasi tepat di atas deklarasi properti; `reason` adalah pesan yang dilihat pemakai. Engine menerima anotasi ini tanpa galat (tes `tst_Anotasi.qml` lolos), dan `qmllint` memperingatkan di sisi pemakai: `Binding on deprecated property "label" (Reason: Gunakan teks)` **\[uji\]**. Properti lama tetap berfungsi sampai MAJOR berikutnya.
+
+**Otomatisasi 1: snapshot dan diff API.** Dua skrip kecil memakai `qmldom` untuk mencatat API publik (satu baris per anggota) dan membandingkannya antar versi (`api-snapshot.sh`, `api-diff.sh`):
+
+```bash
+#!/usr/bin/env bash                         # api-snapshot.sh <direktori-berisi-.qml>
+set -euo pipefail
+for f in "$1"/*.qml; do
+  nama=$(basename "$f" .qml)
+  qmldom -d "$f" 2>/dev/null | jq -r --arg n "$nama" '
+    .currentItem.components[""][0].objects[0] as $o
+    | ( $o.propertyDefs | to_entries[]
+        | "\($n) property \(.key) : \(.value[0].typeName)"
+          + (if .value[0].isRequired then " [required]" else "" end)
+          + (if .value[0].isReadonly then " [readonly]" else "" end)
+          + (if .value[0].isDefaultMember then " [default]" else "" end) ),
+      ( ($o.methods // {}) | to_entries[]
+        | "\($n) \(if .value[0].methodType == 0 then "signal" else "method" end) \(.key)" )'
+done | LC_ALL=C sort
+```
+
+```bash
+#!/usr/bin/env bash                         # api-diff.sh <snapshot-lama> <snapshot-baru>
+set -euo pipefail
+hapus=$(LC_ALL=C comm -23 "$1" "$2")        # ada di lama, hilang di baru  -> BREAKING
+tambah=$(LC_ALL=C comm -13 "$1" "$2")       # baru di versi baru           -> MINOR
+[ -n "$tambah" ] && printf 'MINOR (tambahan):\n%s\n' "$(sed 's/^/  + /' <<<"$tambah")"
+if [ -n "$hapus" ]; then printf 'BREAKING (hilang atau berubah):\n%s\n' "$(sed 's/^/  - /' <<<"$hapus")"; exit 1; fi
+```
+
+**Bedah kode:** `qmldom -d` — model kode QML sebagai JSON. `jq` — memilih `propertyDefs` (nama, tipe, `isRequired`, `isReadonly`, `isDefaultMember`) dan `methods` (`methodType == 0` berarti signal). `sort` — urutan deterministik agar `diff` stabil. `comm -23` / `comm -13` — baris yang hanya ada di berkas pertama atau hanya di berkas kedua; **hilang atau berubah = breaking**, **baru = minor**. Perubahan tipe tampak sebagai satu baris hilang dan satu baris baru, sehingga otomatis tertangkap.
+
+Snapshot v1.0 (potongan) **\[uji\]**:
+
+```text
+Kartu property isi : alias [default]
+Kartu property judul : string
+Tombol property bahaya : bool
+Tombol property melayang : bool [readonly]
+Tombol property teks : string [required]
+Tombol property tertekan : bool [readonly]
+Tombol signal diklik
+```
+
+Saya mensimulasikan versi 2 yang buruk (mengganti nama `teks` menjadi `label`, mengubah tipe `bahaya`, mengganti nama signal `diklik` menjadi `diketuk`, menambah `ikon`). Hasil `api-diff.sh` **\[uji\]**:
+
+```text
+MINOR (tambahan):
+  + Tombol property bahaya : string
+  + Tombol property ikon : string
+  + Tombol property label : string [required]
+  + Tombol signal diketuk
+BREAKING (hilang atau berubah):
+  - Tombol property bahaya : bool
+  - Tombol property teks : string [required]
+  - Tombol signal diklik
+```
+
+Skrip keluar dengan kode 1 pada kasus ini, sehingga CI dapat menggagalkan perubahan itu.
+
+**Otomatisasi 2: gerbang rilis semver** (`cek-rilis.sh`): perubahan BREAKING hanya boleh bersama kenaikan MAJOR.
+
+```bash
+#!/usr/bin/env bash                         # cek-rilis.sh <snapshot-lama> <snapshot-baru> <versi-lama> <versi-baru>
+set -euo pipefail
+mayor() { echo "${1%%.*}"; }
+if ! ./api-diff.sh "$1" "$2" >/dev/null; then          # ada perubahan yang memutus kompatibilitas
+    [ "$(mayor "$4")" -gt "$(mayor "$3")" ] || { echo "GAGAL: perubahan BREAKING tetapi MAJOR tidak naik ($3 -> $4)"; exit 1; }
+fi
+echo "OK ($3 -> $4)"
+```
+
+**Bedah kode:** `mayor()` — mengambil angka sebelum titik pertama. `if ! api-diff` — bila diff melaporkan breaking, versi MAJOR baru wajib lebih besar. Hasil uji **\[uji\]**: `1.0.0 → 1.1.0` dengan perubahan breaking **GAGAL** (`GAGAL: perubahan BREAKING tetapi MAJOR tidak naik`); `1.0.0 → 2.0.0` **OK**; tanpa perubahan `1.0.0 → 1.0.1` **OK**.
+
+Batas otomatisasi ini jujur dinyatakan: snapshot hanya menangkap **API**. Perubahan perilaku dan visual ditangkap tes komponen dan tes visual (14.4.4). Format JSON `qmldom` bukan API stabil Qt; kunci versi Qt di CI.
+
+**Changelog** (format *Keep a Changelog*, enam kategori: Added, Changed, Deprecated, Removed, Fixed, Security; bagian `Unreleased` selalu di atas **\[dok\]**):
+
+```markdown
+# Changelog
+Semua perubahan penting dicatat di sini. Format mengikuti Keep a Changelog dan Semantic Versioning.
+
+## [Unreleased]
+
+## [1.4.0] - 2027-01-15
+### Added
+- `Tombol.ikon` (opsional).
+### Deprecated
+- `Antiga.label`; gunakan `teks`. Dihapus di 2.0.0.
+
+## [1.3.1] - 2027-01-02
+### Fixed
+- Kontras `teksPadaAksen` pada mode gelap kini 6,70:1.
+```
+
+**Opsi lain untuk logika yang sama:**
+
+| Opsi | Kapan | Catatan |
+| --- | --- | --- |
+| `@Deprecated` + changelog (ini) | Pensiun terencana | Diuji di Qt 6.4.2 |
+| Peringatan runtime | Perlu terlihat di log saat aplikasi berjalan | `onLabelChanged: console.warn('label dihentikan, gunakan teks')` **\[belum diuji lokal\]** |
+| Alias kompatibilitas | Mengganti nama tanpa memutus pemakai | `property alias label: akar.teks` ditandai `@Deprecated` **\[belum diuji lokal\]** |
+| Versi tipe di `qmldir` / `QML_ADDED_IN_VERSION` | Pemakai menyematkan versi impor (`import Pustaka 1.2`) | Lihat 14.3.4 dan 14.1 |
+| Pembangkit changelog dari riwayat git | Mengurangi kerja | Tetap tulis ringkasan untuk manusia; jangan menumpahkan log git **\[dok\]** |
+
+**Praktik terbaik:**
+
+- Tulis **kebijakan kompatibilitas** (apa yang dijanjikan) di README pustaka.
+- Deprecate dulu, hapus di MAJOR berikutnya, dan beri **panduan migrasi**.
+- Commit snapshot API untuk setiap rilis; jalankan `cek-rilis.sh` di CI.
+- Setiap rilis: tag git, entri changelog bertanggal, versi di CMake diperbarui.
+- Jangan memakai ulang nama yang dihapus dengan arti baru.
+- Perbaikan kontras atau aksesibilitas boleh sebagai PATCH asalkan tak mengubah API dan ukuran implisit; umumkan.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Aplikasi pemakai rusak setelah «update kecil» | Breaking disisipkan di MINOR atau PATCH | Gerbang `cek-rilis.sh` **\[uji\]** |
+| Pemakai kaget saat fitur hilang | Dihapus tanpa pensiun | `@Deprecated`, peringatan lint, lalu hapus di MAJOR **\[uji\]** |
+| Tata letak pemakai bergeser setelah rilis | Ukuran implisit berubah | Anggap ukuran implisit bagian API; tes `implicitHeight` |
+| Tabel API dan kode berbeda | Dicatat manual | Bangkitkan dari kode (14.4.5) |
+| Perubahan perilaku lolos | Snapshot hanya menangkap API | Tes komponen dan visual |
+
+**Referensi:** [Semantic Versioning](https://semver.org/) · [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · [qmllint](https://doc.qt.io/qt-6/qtqml-tooling-qmllint.html) · [QML Coding Conventions](https://doc.qt.io/qt-6/qml-codingconventions.html) · [qt\_add\_qml\_module](https://doc.qt.io/qt-6/qt-add-qml-module.html)
+
+---
+
+### 14.4.7 Peta keputusan pustaka UI *(TAMBAHAN)*
+
+*Bangun yang perlu; pinjam yang sudah ada.*
+
+**Apa dan mengapa.** Pustaka UI sendiri mahal: API harus dijaga, dokumentasi dan tes dipelihara, rilis dikelola. Bagian ini membantu memutuskan **apakah** dan **sebesar apa** pustaka itu perlu.
+
+```text
+ Perlu komponen UI bersama?
+ |
+ +-- Cukup tampilan dan perilaku standar? -------------------------------> Qt Quick Controls apa adanya (Modul 9.1)
+ |
+ +-- Perlu tampilan merek sendiri, perilaku standar? --------------------> STYLE kustom untuk Controls (Modul 9.2): API Controls dipertahankan
+ |
+ +-- Perlu komponen yang tidak ada di Controls? -------------------------> PUSTAKA SENDIRI (modul ini): komponen + token + tes + dokumentasi
+ |        +-- hanya satu aplikasi? --------------------------------------> modul tertanam di aplikasi, tanpa janji versi publik
+ |        +-- dipakai banyak aplikasi atau tim? -------------------------> modul terpisah berversi (14.3) + snapshot API + semver
+ |
+ +-- Butuh logika berat atau tipe kuat di komponen? ---------------------> tipe C++ (14.1) dan item kustom (14.2), tetap dikemas di modul yang sama
+```
+
+| Pertimbangan | Pustaka sendiri layak bila... | Waspada bila... |
+| --- | --- | --- |
+| Jumlah pemakai | Dua aplikasi atau lebih, atau lebih dari satu tim | Hanya satu pemakai: cukup modul tertanam |
+| Kebutuhan merek | Tampilan harus konsisten lintas produk | Perbedaannya hanya warna: style Controls cukup |
+| Perilaku | Komponen baru yang tak ada di Controls | Menduplikasi Controls tanpa alasan |
+| Sumber daya | Ada yang memelihara API, tes, dokumen, rilis | Tak ada pemilik: pustaka akan membusuk |
+
+Heuristik praktis: **jangan membangun pustaka sebelum ada tiga pemakaian nyata** komponen yang sama; sebelum itu, salin dan biarkan bentuk API muncul dari kebutuhan.
+
+---
+
+## Penutup Modul 14.4
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| Design system | Kumpulan komponen, token, aturan, dan dokumentasi yang menjaga konsistensi UI |
+| Design token | Nama untuk keputusan desain (warna, jarak, radius, gerak) |
+| Token primitif | Nilai mentah palet (`Palet.biru600`) |
+| Token semantik | Peran desain (`Tema.aksen`) yang memetakan ke primitif per mode |
+| Singleton | Instans tunggal per engine, diakses lewat nama tipe (`Tema`) |
+| API stabil | Anggota publik yang dijanjikan tidak berubah tanpa prosedur |
+| `required property` | Properti yang wajib diisi pemakai; kegagalan terlihat saat dibuat |
+| Default property | Properti penerima anak yang ditulis langsung di dalam komponen |
+| Aliran data satu arah | Properti masuk, signal keluar |
+| Kontras WCAG | Rasio luminans teks terhadap latar; AA menuntut 4,5:1 untuk teks normal |
+| `Accessible` | Atribut terlampir yang menjelaskan peran, nama, dan aksi kepada teknologi bantu |
+| `QAccessible` | Antarmuka C++ yang membaca keadaan aksesibel suatu objek |
+| `TestCase`, `SignalSpy` | Penyusun tes dan penghitung emisi signal di Qt Quick Test |
+| Tes visual | Tes yang membaca piksel hasil render |
+| Galeri contoh | Aplikasi yang menampilkan semua komponen dan variannya |
+| Semantic Versioning | Skema MAJOR.MINOR.PATCH dengan arti tetap |
+| Breaking change | Perubahan yang merusak pemakai tanpa mereka mengubah apa pun (API, perilaku, atau visual) |
+| Deprecated | Fitur yang masih berfungsi tetapi dijadwalkan dihapus |
+| Snapshot API | Daftar API publik per versi untuk dibandingkan otomatis |
+| Changelog | Catatan perubahan tiap versi untuk manusia |
+
+### Latihan 15 menit (dari kurikulum)
+
+**Tugas.** Pilih tiga komponen dari proyek latihan, tulis halaman dokumentasi singkat untuk masing-masing, dan perbaiki API yang terasa janggal.
+
+**Contoh jawaban untuk `Tombol`:**
+
+```markdown
+# Tombol
+**Tujuan.** Memicu satu aksi. **Sejak:** 1.0
+
+| Properti | Tipe | Wajib | Keterangan |
+| --- | --- | --- | --- |
+| `teks` | `string` | ya | Label yang tampil dan dibacakan pembaca layar |
+| `bahaya` | `bool` | tidak | Varian merah untuk aksi merusak |
+| `enabled` | `bool` | tidak | Bawaan `Item`; nonaktif tak memicu `diklik` |
+
+Signal: `diklik()`. Keyboard: Spasi dan Enter saat fokus. Aksesibilitas: peran Button, nama = `teks`.
+
+    Tombol { teks: 'Simpan'; onDiklik: simpan() }
+```
+
+**API janggal yang lazim dan perbaikannya:**
+
+| Janggal | Perbaikan |
+| --- | --- |
+| Status buatan sendiri (`aktif`) | Pakai `enabled` bawaan **\[uji\]** |
+| Warna dan jarak diberikan sebagai properti publik mentah | Pakai token; buka varian (`bahaya`) bukan warna |
+| Fungsi sebagai properti (`onKlik: function...`) | Signal `diklik()` |
+| Mode berupa string bebas (`mode: 'besar'`) | Enum bertipe (14.1.2) |
+| Properti wajib dibiarkan opsional | `required property` **\[uji\]** |
+| Ukuran dipaku di komponen | `implicitWidth` / `implicitHeight` dari token |
+
+**Tantangan opsional:** tambahkan komponen keempat (mis. `Pil`) lengkap dengan tes, halaman dokumentasi, entri galeri, dan jalankan `cek-token.sh`, `qmllint`, `qmltestrunner`, serta `cek-rilis.sh` sebagai satu rangkaian.
+
+### Cek pemahaman, dengan jawaban
+
+1. **Apa yang dimaksud *breaking change* pada komponen UI?** Perubahan yang membuat kode atau tampilan pemakai, yang sebelumnya benar, menjadi salah tanpa mereka mengubah apa pun. Ada tiga dimensi: API (hapus atau ganti nama anggota, ubah tipe, jadikan `required`), perilaku (default atau semantik), dan visual (ukuran implisit, token publik). Contoh nyata: mengganti nama `teks` menjadi `label` tertangkap sebagai BREAKING **\[uji\]**.
+2. **Mengapa token dibuat tiga tingkat?** Primitif mengubah merek, semantik memetakan peran per mode, komponen hanya membaca semantik; hasilnya mode gelap dan tema baru tak menyentuh komponen.
+3. **Mengapa `Tombol` memakai `enabled` dan bukan `aktif`?** Properti bawaan dikenali perkakas dan teknologi bantu; status buatan sendiri tidak. Catatan: laporan `disabled` di antarmuka aksesibel berbeda antar versi Qt **\[uji\]**.
+4. **Apa gunanya tes kontras di tingkat token?** Mendeteksi masalah sebelum rilis: putih di atas `biru500` hanya 3,68:1 dan akan gagal AA, sedangkan `biru700` 6,70:1 **\[uji\]**.
+5. **Mengapa tabel API dibangkitkan dari kode?** Tabel tulisan tangan menyimpang; hasil `qmldom` dan `jq` selalu sesuai kode **\[uji\]**.
+6. **Urutan pensiun fitur yang benar?** Tandai `@Deprecated` dan umumkan di MINOR, pertahankan sambil `qmllint` memperingatkan, hapus di MAJOR berikutnya dengan panduan migrasi **\[uji\]**.
+7. **Mengapa tes harus mengembalikan keadaan singleton?** `Tema` global; tes yang mengubah `Tema.gelap` tanpa pemulihan memengaruhi tes lain **\[uji\]**.
+8. **Kapan style Controls lebih tepat daripada pustaka sendiri?** Bila perilaku standar sudah cukup dan yang berbeda hanya tampilan merek (Modul 9.2).
+
+### Jembatan ke modul berikutnya
+
+- **14.5:** membaca source Qt: bagaimana Controls memisahkan *template* (perilaku) dan *style* (tampilan), serta cara Qt menjaga kompatibilitas API.
+- **14.6:** memakai atau memperluas pustaka UI milik proyek lain: baca snapshot API dan titik ekstensinya sebelum mengubah apa pun.
+- **14.7:** memilih modul Qt (Controls, Quick 3D, Charts) dengan pertimbangan lisensi dan biaya.
+
+### Catatan versi
+
+| Hal | Keterangan | Sumber |
+| --- | --- | --- |
+| `@Deprecated` pada properti QML | Diterima engine dan diperingatkan `qmllint` di Qt 6.4.2 | **\[uji\]** |
+| `Qt.styleHints.colorScheme` | Sejak Qt 6.5 | **\[dok\]** |
+| Laporan `disabled` di `QAccessible` untuk `enabled: false` | `0` di Qt 6.4.2; kode sumber terbaru menyetel `true` | **\[uji, dok\]** |
+| Format JSON `qmldom` | Bukan API stabil; kunci versi Qt di CI | **\[dok\]** |
+| `grabImage`, `SignalSpy`, `createTemporaryObject` | Bekerja seperti dijelaskan di Qt 6.4.2 | **\[uji\]** |
+| Seluruh uji | Qt 6.4.2, Linux (Ubuntu 24.04), offscreen + software | **\[uji\]** |
+
+### Referensi utama modul
+
+[QML Coding Conventions](https://doc.qt.io/qt-6/qml-codingconventions.html) · [Best Practices for QML and Qt Quick](https://doc.qt.io/qt-6/qtquick-bestpractices.html) · [Customizing Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-customize.html) · [Accessible QML Type](https://doc.qt.io/qt-6/qml-qtquick-accessible.html) · [Accessibility for Qt Quick Applications](https://doc.qt.io/qt-6/accessible-qtquick.html) · [TestCase QML Type](https://doc.qt.io/qt-6/qml-qttest-testcase.html) · [qmllint](https://doc.qt.io/qt-6/qtqml-tooling-qmllint.html) · [Semantic Versioning](https://semver.org/) · [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · [WCAG 2.1: Contrast (Minimum)](https://www.w3.org/TR/WCAG21/#contrast-minimum)
+
+---
+
+*Anda kini dapat menjaga janji sebuah pustaka UI dengan tes, token, dan aturan versi, bukan dengan harapan. Terus berevolusi.*
+
+**Status:** Modul 14.4 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.5 — Membaca dan Belajar dari Source Qt**.
+
+
 > - **[⬆️ Ke Atas](#)**
 > - **[⬅️ Sebelumnya][sebelumnya]**
 > - **[📚 Kurikulum][kurikulum]**
