@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memuat...</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown.min.css">
+  <style>
+    body { margin: 0; background: #ffffff; }
+    .markdown-body {
+      box-sizing: border-box;
+      min-width: 200px;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 45px;
+    }
+    @media (max-width: 767px) {
+      .markdown-body { padding: 15px; }
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0d1117; }
+    }
+  </style>
+</head>
+<body>
+  <main id="content" class="markdown-body">Memuat README.md...</main>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked/lib/marked.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+  <script>
+    async function tampilkanReadme() {
+      const content = document.getElementById('content');
+
+      try {
+        const response = await fetch('./README.md', { cache: 'no-cache' });
+        if (!response.ok) throw new Error('README.md tidak ditemukan');
+
+        const markdown = await response.text();
+        content.innerHTML = DOMPurify.sanitize(marked.parse(markdown));
+
+        // Beri id pada heading agar link seperti [Instalasi](#instalasi) bekerja
+        content.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((heading) => {
+          if (!heading.id) {
+            heading.id = heading.textContent.trim().toLowerCase()
+              .replace(/[^\p{L}\p{N} _-]/gu, '')
+              .replace(/ /g, '-');
+          }
+        });
+
+        // Judul tab browser diambil dari heading pertama di README.md
+        const judul = content.querySelector('h1');
+        if (judul) document.title = judul.textContent.trim();
+      } catch (error) {
+        content.textContent = 'Gagal memuat README.md: ' + error.message;
+      }
+    }
+
+    tampilkanReadme();
+  </script>
+</body>
+</html>
