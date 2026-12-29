@@ -9,22 +9,18 @@
 <details>
   <summary>📃 Daftar Isi</summary>
 
----
-
 
 | Modul | Judul | Status |
 | --- | --- | --- |
 | 14.1 | Tipe Kustom Tingkat Lanjut | selesai (dokumen ini) |
 | 14.2 | QQuickItem Kustom dan Scene Graph | selesai (dokumen ini) |
 | 14.3 | Plugin dan Arsitektur Modular | selesai (dokumen ini) |
-| 14.4 | Membangun Pustaka UI dan Design System | menunggu konfirmasi |
-| 14.5 | Membaca dan Belajar dari Source Qt | belum |
-| 14.6 | Menambah Fitur pada Proyek Asing (baru) | belum |
-| 14.7 | Peta Keputusan Modul Qt (baru) | belum |
+| 14.4 | Membangun Pustaka UI dan Design System | selesai (dokumen ini) |
+| 14.5 | Membaca dan Belajar dari Source Qt | selesai (dokumen ini) |
+| 14.6 | Menambah Fitur pada Proyek Asing (baru) | selesai (dokumen ini) |
+| 14.7 | Peta Keputusan Modul Qt (baru) | menunggu konfirmasi |
 
 </details>
-
----
 
 ## Audit singkat sebelum memulai
 
@@ -4797,8 +4793,3140 @@ Signal: `diklik()`. Keyboard: Spasi dan Enter saat fokus. Aksesibilitas: peran B
 
 *Anda kini dapat menjaga janji sebuah pustaka UI dengan tes, token, dan aturan versi, bukan dengan harapan. Terus berevolusi.*
 
-**Status:** Modul 14.4 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.5 — Membaca dan Belajar dari Source Qt**.
+## Modul 14.5 — Membaca dan Belajar dari Source Qt
 
+**Cara verifikasi modul ini.** Saya menyiapkan proyek lab `lab145` (Qt 6.4.2) dan mengambil source `qtdeclarative` serta `qtbase` pada tag `v6.4.2`, ditambah `qtdeclarative` pada tag `v6.12.1` (tag terbaru yang terlihat di mirror GitHub pada 22 Desember 2026). Lalu saya: membaca langsung berkas source; menjalankan program penyelidik C++ yang mencetak rantai kelas `Button` di empat style; menguji urutan `Component.onCompleted`; menjalankan jejak impor dan plugin; mengompilasi satu berkas dengan makro deprecation; memasang breakpoint `gdb` di `QQuickRectangle::updatePaintNode`; menjalankan satu berkas tes upstream dengan `qmltestrunner`; dan menelusuri riwayat git pada klon tanpa blob. Label sama: **\[uji\]**, **\[dok\]** (dokumentasi Qt 6.12), **\[belum diuji lokal\]**, ditambah satu label baru: **\[src\]** untuk fakta yang saya baca langsung di source tag tertentu tanpa menjalankannya. Nomor baris selalu disertai tag-nya karena bergeser antarversi.
+
+### Daftar isi modul
+
+1. **14.5.0** Lab: source yang cocok dengan versi, perkakas, program penyelidik *(TAMBAHAN)*
+2. **14.5.1** Peta repositori Qt — modul, folder `src`, header publik dan privat, cara mencari
+3. **14.5.2** Membaca header dan implementasi — studi kasus `Rectangle` dari properti sampai node
+4. **14.5.3** Membaca Controls — template (perilaku), style (tampilan), pemilihan style
+5. **14.5.4** Membaca mesin QML — jejak impor, plugin, urutan `Component.onCompleted`
+6. **14.5.5** Evolusi API dan kompatibilitas — d-pointer, revisi, deprecation, tes BIC, riwayat git
+7. **14.5.6** Debugging ke dalam Qt — kategori log, variabel lingkungan, `gdb`, debuginfod
+8. **14.5.7** Tes sebagai dokumentasi — membaca dan menjalankan tes upstream
+9. **14.5.8** Dari membaca ke kontribusi — laporan bug, Gerrit, kebijakan commit *(ringkas)*
+10. **14.5.9** Peta keputusan membaca source *(TAMBAHAN)*
+11. **Penutup**: terminologi, latihan, cek pemahaman, jembatan, catatan versi, referensi
+
+### Audit singkat sebelum memulai
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Sumber kurikulum | Bagian kurikulum yang saya baca untuk 14.5 adalah entri Edisi Revisi («Rekayasa mandiri dan riset», 20 butir) dan butir 14.5 dari teks Fase 14 yang Anda kirim (jejaknya ada di audit awal dokumen ini). Teks README.md terbaru untuk 14.5 tidak terlampir di percakapan ini, jadi urutan butirnya mungkin berbeda dari yang saya pakai | Lingkup dipertahankan pada membaca, menelusuri, debugging, dan kontribusi ringkas; butir benchmark, prototyping, riset keamanan, dan framework mandiri sudah punya rumah di modul lain (11.4, 13.1, 14.1–14.4). Bila teks 14.5 Anda berbeda, kirim bagiannya dan saya selaraskan |
+| 2 | Contoh minimal, `git clone https://code.qt.io/qt/qtdeclarative.git` | Perintah itu mengambil cabang `dev` (pengembangan, di depan versi yang terpasang) dan seluruh riwayat. Nomor baris dan perilaku bisa berbeda dari Qt di mesin Anda: `QQuickRectangle::updatePaintNode` mulai di baris 526 dan panjangnya 63 baris pada 6.4.2, tetapi mulai di baris 774 dan 92 baris pada 6.12.1 **\[uji\]** | Ambil tag yang sama dengan Qt terpasang: `git clone --depth 1 --branch v<versi> ...` (3,6 detik untuk 6.4.2 **\[uji\]**); catat tag di setiap rujukan |
+| 3 | Contoh minimal, `grep -rn 'updatePaintNode' src/quick` dipotong `head` | Ada 77 baris di 43 berkas, dan hasil teratas berasal dari dokumentasi (`scenegraph.qdoc`), bukan implementasi **\[uji\]** | Persempit dengan nama kelas: `rg -n 'QQuickRectangle::updatePaintNode' src/quick` (14.5.2) |
+| 4 | Audit awal dokumen, butir 5 (pola `class QQuickRectangle`) | Dibuktikan ulang pada tag: `rg -n 'class QQuickRectangle' src/quick` hanya menemukan deklarasi maju, `friend`, dan kelas `QQuickRectanglePrivate`. Pola `rg -n 'class .*\bQQuickRectangle\b *:' src/quick` menemukan deklarasi sebenarnya di `qquickrectangle_p.h` baris 128 pada 6.4.2, dan juga di 6.12.1 (makro ekspor berubah dari `Q_QUICK_PRIVATE_EXPORT` menjadi `Q_QUICK_EXPORT`) **\[uji\]** | Pola yang diperbaiki dipakai di 14.5.1 |
+| 5 | Latihan, «referensi baris» | Nomor baris rapuh (lihat butir 2). Rujukan yang awet menyebut berkas, fungsi, dan tag | Format `berkas:fungsi @tag` dipakai di seluruh modul dan di contoh jawaban latihan |
+| 6 | Daftar isi, «Catatan rilis» | Pada kedua tag (6.4.2 dan 6.12.1) folder `dist/` hanya berisi berkas `changes-*` sampai `changes-6.0.0` **\[uji\]**; catatan rilis seri 6 tidak ada di sana | Sumber perubahan: dokumentasi (`\since`, halaman Qt Releases), `git log`, dan `git tag --contains` (14.5.5) |
+| 7 | Kesalahan umum | Dua butir lama benar (mengandalkan jawaban forum tanpa memeriksa source versi Anda; laporan bug tanpa contoh minimal). Tambahan dari uji: membaca cabang `dev` padahal memakai rilis; menganggap urutan `Component.onCompleted` dijamin; memakai header `_p.h` seolah API publik | Masuk ke tabel kesalahan di tiap subbagian |
+| 8 | Referensi | Edisi Revisi menautkan wiki kontribusi dengan garis bawah (`Qt_Contribution_Guidelines`); halaman yang saya temukan dan baca lewat pencarian memakai tanda hubung (`Qt-Contribution-Guidelines`) **\[dok\]** | Modul ini memakai tautan yang saya verifikasi |
+
+### Pembaruan daftar kurikulum Modul 14.5 (TAMBAHAN)
+
+```text
+14.5.0 Lab: source yang cocok dengan versi, perkakas, program penyelidik (baru) · 14.5.1 Peta repositori Qt (modul, folder src, header publik dan privat, cara mencari) · 14.5.2 Membaca header dan implementasi (Rectangle dari properti sampai node) · 14.5.3 Membaca Controls (template, style, pemilihan style) · 14.5.4 Membaca mesin QML (jejak impor, plugin, urutan Component.onCompleted) · 14.5.5 Evolusi API dan kompatibilitas (d-pointer, revisi, deprecation, tes BIC, riwayat git) · 14.5.6 Debugging ke dalam Qt (kategori log, variabel lingkungan, gdb, debuginfod) · 14.5.7 Tes sebagai dokumentasi (membaca dan menjalankan tes upstream) · 14.5.8 Dari membaca ke kontribusi (laporan bug, Gerrit, kebijakan commit; ringkas) · 14.5.9 Peta keputusan membaca source (baru)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengubah Qt dari kotak hitam menjadi bahan bacaan. Anda belajar menemukan kode yang tepat di antara jutaan baris, membacanya dengan peta konsep dari modul sebelumnya, memastikan bahwa yang dibaca cocok dengan versi yang dijalankan, lalu memakai hasilnya untuk menjawab pertanyaan, men-debug, menjaga kompatibilitas, dan bila perlu melaporkan masalah ke hulu. Ia adalah sintesis: 11.1 dan 14.2 memberi peta untuk membaca `Rectangle`; 14.3 memberi peta untuk membaca impor dan plugin; 9.2 dan 14.4 memberi peta untuk membaca Controls; 12.1 dan 12.3 memberi alat debugging dan tes.
+
+### Konsep kunci dan filosofi
+
+Membaca source Qt itu seperti membaca denah gedung sebelum mencari satu ruangan. Anda tidak menyusuri setiap lorong: Anda memakai papan petunjuk (nama kelas, teks log, nama tes), memastikan denahnya untuk gedung yang benar (versi), masuk ke ruangnya, lalu mencoba pintunya (program kecil) sebelum berkata «pintu ini terkunci». Setiap subbagian menjawab: *bagaimana saya tahu ini benar untuk versi saya, dan bagaimana saya membuktikannya?*
+
+```text
+ PERTANYAAN   («mengapa urutannya begini?»)
+     |  tentukan versi (pacman -Q, lalu tag git)
+     v
+ PETA         modul -> folder -> berkas                 <- 14.5.1
+     |  cari titik masuk (nama kelas, teks log, nama tes)
+     v
+ BACA         header -> implementasi -> tes             <- 14.5.2, 14.5.3, 14.5.4, 14.5.7
+     |  rumuskan hipotesis
+     v
+ BUKTI        program kecil, log, gdb                   <- 14.5.0, 14.5.6
+     |  catat sebagai berkas:fungsi @tag
+     v
+ JAWABAN      atau laporan bug dengan contoh minimal    <- 14.5.5, 14.5.8
+```
+
+Tiga aturan menyertai semuanya: **versi dulu** (baca tag yang sama dengan Qt yang dijalankan), **bukti, bukan dugaan** (hasil membaca diuji dengan program kecil, log, atau `gdb`), dan **rujukan yang awet** (`berkas:fungsi @tag`, bukan nomor baris). Prinsip keamanan dan kualitas yang sama dengan modul sebelumnya berlaku: *batas yang jelas, pemeriksaan otomatis, dan tidak ada keadaan tersembunyi*. Di sini artinya: pengetahuan dari source adalah *hipotesis* sampai diuji, dan header `_p.h` bukan janji.
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Prasyarat | 10.2, 10.3 | `QObject`, meta-object, registrasi tipe (cara membaca `Q_OBJECT`, `Q_PROPERTY`, `QML_ELEMENT` di header Qt) |
+| Prasyarat | 11.1, 14.2 | Scene graph dan `QQuickItem` kustom (peta untuk membaca `Rectangle`) |
+| Prasyarat | 9.2, 14.4 | Style Controls; pustaka UI (peta untuk membaca template dan style) |
+| Prasyarat | 8.1, 14.3 | Modul QML, impor, plugin (peta untuk membaca `qqmlimport.cpp` dan `qpluginloader.cpp`) |
+| Prasyarat | 12.1, 12.3 | Debugging QML; Qt Quick Test (alat dan tes upstream) |
+| Pendukung | 13.4 | Git, changelog, rilis (riwayat git dan Gerrit memakai keterampilan yang sama) |
+| Penerus | 14.6 | Menambah fitur pada proyek asing (teknik membaca dan menelusuri yang sama pada kode orang lain) |
+| Penerus | 14.7 | Peta keputusan modul Qt (pertanyaan «modul mana?» dijawab bersama peta repositori di 14.5.1) |
+
+---
+
+### 14.5.0 Lab: source yang cocok dengan versi, perkakas, program penyelidik *(TAMBAHAN)*
+
+*Membaca tanpa mencoba melahirkan keyakinan palsu; mencoba tanpa membaca melahirkan kebetulan.*
+
+**Apa dan mengapa.** Lab ini menyatukan dua hal: source Qt pada **tag yang sama dengan Qt yang Anda jalankan**, dan satu folder kerja kecil (`lab145`) untuk membuktikan hasil bacaan. Semua subbagian berikutnya memakai keduanya. Tag yang sama itu penting: fungsi `QQuickRectangle::updatePaintNode` bergeser dari baris 526 ke baris 774 dan memanjang dari 63 ke 92 baris antara 6.4.2 dan 6.12.1 **\[uji\]**; membaca versi yang salah menghasilkan kesimpulan yang salah.
+
+```text
+ ~/src/
+ +-- qtdeclarative-6.4.2/   QML engine, Qt Quick, Controls   (git clone --depth 1 --branch v6.4.2)
+ +-- qtbase-6.4.2/          QtCore, QtGui, pemuat plugin     (git clone --depth 1 --branch v6.4.2)
+ lab145/
+ +-- CMakeLists.txt  main.cpp  Main.qml   program penyelidik: rantai kelas Button per style   (14.5.3)
+ +-- urutan/Urutan.qml                    urutan Component.onCompleted                       (14.5.4)
+ +-- Impor.qml                            jejak impor dan plugin                             (14.5.4)
+ +-- depr/depr.cpp                        makro deprecation                                  (14.5.5)
+ +-- rect.qml                             Rectangle untuk gdb                                (14.5.6)
+```
+
+**Langkah 1 — tentukan versi yang terpasang** (Arch; **\[belum diuji lokal\]** karena sandbox saya Ubuntu):
+
+```bash
+pacman -Q qt6-base qt6-declarative          # mis. «qt6-declarative 6.x.y-1»
+ver=$(pacman -Q qt6-declarative | awk '{print $2}' | sed -E 's/^([0-9.]+).*/\1/')
+git ls-remote --tags --refs https://github.com/qt/qtdeclarative.git "v$ver"   # tag-nya ada?
+```
+
+**Bedah:** `sed` mengambil angka dan titik di awal sehingga nomor rilis paket (`-1`) terbuang; `git ls-remote` memeriksa tag tanpa mengunduh apa pun. Perintah serupa tanpa pola dipakai di sandbox untuk mencari tag terbaru (`v6.12.1`) **\[uji\]**.
+
+**Langkah 2 — ambil source pada tag itu:**
+
+```bash
+mkdir -p ~/src && cd ~/src
+git clone --depth 1 --branch "v$ver" https://code.qt.io/qt/qtdeclarative.git qtdeclarative-$ver
+git clone --depth 1 --branch "v$ver" https://code.qt.io/qt/qtbase.git        qtbase-$ver
+```
+
+**Bedah:** `--branch "v$ver"` meminta **tag**, bukan cabang `dev`. `--depth 1` mengambil satu snapshot tanpa riwayat: cepat dan hemat (riwayat penuh dibahas di 14.5.5). `code.qt.io` adalah alamat resmi; mirror GitHub (`https://github.com/qt/qtdeclarative.git` dan `.../qtbase.git`) berisi tag yang sama dan hanya-baca. Dari sandbox saya hanya GitHub yang dapat dijangkau, jadi alamat `code.qt.io` **\[belum diuji lokal\]**. Kloning dari GitHub **\[uji\]**: `qtdeclarative` `v6.4.2` 3,6 detik (175 MB di disk), `qtbase` `v6.4.2` 10,8 detik (353 MB).
+
+**Langkah 3 — perkakas:**
+
+| Alat | Fungsi |
+| --- | --- |
+| `rg` (ripgrep) | Pencarian regex cepat yang menghormati `.gitignore`; alat utama membaca source |
+| `git` | `log`, `blame`, `tag --contains`, `describe` (14.5.5) |
+| `gdb` | Breakpoint pada fungsi Qt yang diekspor (14.5.6) |
+| `qml`, `qmllint`, `qmltestrunner` | Menjalankan, melint, dan menguji QML (12.2, 12.3) |
+| `cmake`, `ninja` | Membangun program penyelidik |
+
+Arch: `sudo pacman -S --needed git ripgrep gdb cmake ninja qt6-declarative` (periksa nama biner dengan `pacman -Ql qt6-declarative | rg 'bin/'`, seperti di 14.4) **\[belum diuji lokal\]**. Ubuntu di sandbox, yang memecah modul QML menjadi paket terpisah **\[uji\]**: `apt-get install ripgrep gdb cmake ninja-build qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml-qt6 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qttest`.
+
+**Langkah 4 — program penyelidik.** `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(lab145 LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
+qt_standard_project_setup()
+set(CMAKE_CXX_STANDARD 17)
+qt_add_executable(selidik main.cpp)
+target_link_libraries(selidik PRIVATE Qt6::Quick Qt6::QuickControls2)
+```
+
+`Main.qml`:
+
+```qml
+import QtQuick.Controls
+
+Button { text: "Simpan" }
+```
+
+`main.cpp`:
+
+```cpp
+#include <QGuiApplication>
+#include <QQmlEngine>
+#include <QQmlComponent>
+#include <QQuickStyle>
+#include <QMetaObject>
+#include <QDebug>
+#include <memory>
+
+// Rantai kelas sebuah objek: nama kelas meta-objectnya, lalu superclass-nya ke atas.
+static QString rantai(const QObject *o)
+{
+    QStringList n;
+    for (auto *m = o->metaObject(); m; m = m->superClass())
+        n << QString::fromLatin1(m->className());
+    return n.join(QStringLiteral(" -> "));
+}
+
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    QQmlEngine engine;
+    QQmlComponent c(&engine, QUrl::fromLocalFile(QStringLiteral("Main.qml")));
+    std::unique_ptr<QObject> root(c.create());
+    if (!root) { qWarning().noquote() << c.errorString(); return 1; }
+
+    qInfo().noquote() << "style       :" << QQuickStyle::name();
+    qInfo().noquote() << "Button      :" << rantai(root.get());
+    for (const char *p : {"background", "contentItem"}) {
+        auto *o = root->property(p).value<QObject *>();
+        qInfo().noquote() << QStringLiteral("%1").arg(QLatin1String(p), -12) << ":"
+                          << (o ? rantai(o) : QStringLiteral("(null)"));
+    }
+    return 0;
+}
+```
+
+**Bedah kode, kata per kata:**
+
+- `rantai()` — menelusuri `metaObject()` lalu `superClass()` sampai habis. Setiap kelas ber-`Q_OBJECT` punya satu meta-object; tipe yang dibuat dari berkas QML mendapat nama sintetis berakhiran `_QMLTYPE_<n>`. Angka `n` hanyalah penghitung internal engine dan berbeda antarsesi **\[uji\]** (2, 3, 8, dan 2 pada empat style di bawah).
+- `QQmlComponent c(&engine, QUrl::fromLocalFile(...))` dan `c.create()` — membuat objek dari berkas QML tanpa jendela. Cukup, karena `Button` adalah `Item` dan tidak butuh `Window` untuk dibuat.
+- `root->property(p).value<QObject *>()` — membaca `background` dan `contentItem` lewat sistem properti. Tipe aslinya `QQuickItem *`, dan dapat diambil sebagai `QObject *` karena `QQuickItem` turunan `QObject`.
+- `QQuickStyle::name()` — nama style efektif setelah proses pemilihan (14.5.3). Memakai `Qt6::QuickControls2` untuk fungsi ini.
+- `if (!root) { ... c.errorString() }` — galat pemuatan QML ditampilkan, bukan dibiarkan diam.
+
+**Menjalankan:**
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic timeout 20 ./build/selidik
+```
+
+`QT_QPA_PLATFORM=offscreen` — tanpa layar. `QT_QUICK_BACKEND=software` — renderer software, tanpa GPU. `timeout 20` — pagar agar perintah tidak menggantung.
+
+**Hasil uji \[uji, Qt 6.4.2\]:**
+
+```text
+style       : Basic
+Button      : Main_QMLTYPE_2 -> Button_QMLTYPE_1 -> QQuickButton -> QQuickAbstractButton -> QQuickControl -> QQuickItem -> QObject
+background   : QQuickRectangle -> QQuickItem -> QObject
+contentItem  : QQuickIconLabel -> QQuickItem -> QObject
+```
+
+Empat baris ini adalah ringkasan seluruh 14.5.3: `Button` yang Anda tulis di QML adalah tipe QML (`Button_QMLTYPE_1`, dari berkas `Button.qml` milik style) yang mewarisi kelas C++ **template** `QQuickButton`; gambarnya (`background`) adalah `Rectangle` biasa.
+
+**Opsi lain untuk mendapatkan source:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| `git clone --depth 1 --branch v<ver>` (dipakai di sini) | Cepat, cocok dengan versi terpasang | Tanpa riwayat | Membaca dan menjalankan |
+| Klon penuh (`git clone <url>`) | Riwayat lengkap | Besar; bawaannya cabang `dev` | Riset riwayat (14.5.5) |
+| Klon tanpa blob (`--filter=blob:none`) | Riwayat lengkap; `.git` `qtdeclarative` hanya sekitar 57 MB untuk 40.380 commit **\[uji\]** | Berkas diunduh saat dibutuhkan (`blame`, `-S` perlu jaringan) | Riwayat dengan disk hemat |
+| Arsip source dari unduhan Qt | Satu paket untuk semua modul | Tanpa riwayat **\[belum diuji lokal\]** | Tanpa jaringan git |
+| Repositori paket distro (Arch: `pkgctl repo clone qt6-declarative`) | Memperlihatkan patch yang ditambahkan distro | Bukan source Qt itu sendiri **\[belum diuji lokal\]** | Perilaku distro berbeda dari upstream |
+| Penjelajah daring (cgit `code.qt.io`, GitHub) | Tanpa unduhan | Tidak bisa `rg` lintas berkas | Melihat sekilas |
+
+**Praktik terbaik:**
+
+- Satu folder per tag (`qtdeclarative-6.4.2`, `qtdeclarative-6.12.1`) dan jangan menimpa, agar bisa `diff` antarversi (14.5.2).
+- Jangan mengubah hasil klon; untuk bereksperimen, buat salinan atau cabang.
+- Selalu catat tag di rujukan: `berkas:fungsi @tag`.
+- Jalankan program uji dengan `offscreen`, `QT_QUICK_BACKEND=software`, dan `timeout`, agar bisa berjalan lewat SSH atau CI.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Kode yang dibaca tidak cocok dengan perilaku program | Klon bawaan adalah `dev`, sedangkan yang terpasang rilis | `--branch v<ver>` **\[uji\]** |
+| `git clone --branch` gagal karena cabang atau tag tidak ditemukan | Tag tidak ada: nomor versi paket distro berbeda atau salah ketik | `git ls-remote --tags --refs <url>` untuk melihat tag yang ada **\[uji\]** |
+| `find_package(Qt6 ... QuickControls2)` gagal | Paket pengembangan QML tidak terpasang | Pasang paket dev QML (Arch: sudah ikut `qt6-declarative`) |
+| `qml` gagal memuat modul pada Ubuntu | Modul QML dipecah menjadi paket `qml6-module-*` | Pasang paket modul yang bersangkutan **\[uji\]** |
+| Perintah menggantung tanpa keluaran | `qml` tidak berhenti sendiri bila tidak ada `Qt.quit()` | Tambah `Timer { running: true; interval: 1; onTriggered: Qt.quit() }` dan bungkus dengan `timeout` **\[uji\]** |
+
+**Referensi:** [Qt Releases](https://doc.qt.io/qt-6/qt-releases.html) · [qtdeclarative di GitHub (mirror)](https://github.com/qt/qtdeclarative) · [qtdeclarative di cgit code.qt.io](https://code.qt.io/cgit/qt/qtdeclarative.git/)
+
+---
+
+### 14.5.1 Peta repositori Qt
+
+*Di perpustakaan sebesar ini, yang menyelamatkan Anda adalah katalognya, bukan menyusuri rak demi rak.*
+
+**Apa dan mengapa.** Qt bukan satu repositori, melainkan puluhan «modul», masing-masing repositori git sendiri di bawah organisasi `qt`: `qtbase`, `qtdeclarative`, `qtshadertools`, `qtsvg`, `qtwayland`, `qttools`, `qtquick3d`, `qtmultimedia`, `qt5compat`, `qtcharts`, `qtgraphs`, dan seterusnya (semuanya saya pastikan ada di mirror GitHub dengan `git ls-remote` **\[uji\]**). Untuk QML dan Qt Quick, dua repositori cukup: `qtbase` (fondasi: `QObject`, meta-object, `QPluginLoader`, `QLoggingCategory`) dan `qtdeclarative` (mesin QML, Qt Quick, Controls). Subbagian ini menjawab: «kalau saya ingin tahu X, buka repositori dan folder mana?»
+
+**Konsep dan filosofi.** Tiga lapis nama harus selalu dipetakan: nama **QML** (`Rectangle`), nama **C++** (`QQuickRectangle`), dan nama **berkas** (`qquickrectangle.cpp`). Konvensinya membantu: tipe QML `Rectangle` adalah kelas `QQuickRectangle` (awalan `QQuick` ditambah nama), ditulis di `qquickrectangle_p.h` dan `qquickrectangle.cpp` (huruf kecil semua), dan didaftarkan ke QML oleh makro `QML_NAMED_ELEMENT(Rectangle)` di header itu **\[src\]**. Tetapi konvensi bukan hukum: satu header bisa memuat beberapa kelas, dan tipe style Controls bahkan ditulis dalam QML (14.5.3).
+
+**Peta `qtdeclarative` pada tag `v6.4.2` \[src, uji\]:**
+
+| Folder | Isi | Nama publik |
+| --- | --- | --- |
+| `src/qml` | Mesin QML: parser, compiler, `jsruntime` (JavaScript), `QQmlEngine`, `QQmlComponent`, impor (`qml/qqmlimport.cpp`) | `QtQml` |
+| `src/qmlmodels`, `src/qmlworkerscript` | `ListModel`, `DelegateModel`, `WorkerScript` | `QtQml.Models`, `QtQml.WorkerScript` |
+| `src/quick` | Qt Quick: `items/` (Item, Rectangle, Text, ...), `scenegraph/`, `handlers/`, `util/`, `window/`, `accessible/` | `QtQuick` |
+| `src/quicktemplates2` | Kelas C++ **perilaku** control (`QQuickButton` dan kawan-kawan), tanpa tampilan | `QtQuick.Templates` |
+| `src/quickcontrols2` | Modul `QtQuick.Controls` dan style; satu folder per style: `basic`, `fusion`, `imagine`, `material`, `universal`, `windows`, `macos`, `ios` | `QtQuick.Controls` |
+| `src/quickcontrols2impl` | Tipe bantu bersama style (`IconLabel`, `PaddedRectangle`) | `QtQuick.Controls.impl` |
+| `src/quicklayouts`, `src/quickdialogs2`, `src/quickshapes`, `src/quickwidgets`, `src/particles` | Layout, dialog, `Shape`, `QQuickWidget`, partikel | modul masing-masing |
+| `src/qmltest`, `src/quicktestutils`, `src/quickcontrolstestutils` | Qt Quick Test dan pembantu tes | `QtTest` |
+| `src/qmlcompiler`, `src/qmldom`, `src/qmltyperegistrar`, `src/qmlintegration` | Alat dan makro registrasi (14.1, 14.3) | — |
+| `src/plugins`, `src/imports` | Plugin QML dan modul impor | — |
+| `tools/` | Program: `qml`, `qmllint`, `qmlformat`, `qmlls`, `qmltestrunner`, `qmlcachegen`, dan lainnya | — |
+| `tests/auto`, `examples` | Tes dan contoh (14.5.7) | — |
+
+**Peta `qtbase` (bagian yang relevan) \[src\]:** `src/corelib` (`QObject`, `QMetaObject`, `QLoggingCategory`, dan `plugin/` berisi `qpluginloader.cpp`, `qlibrary.cpp`, `qfactoryloader.cpp`), `src/gui` (`QGuiApplication`, `QWindow`, RHI), `src/network`, `src/testlib` (Qt Test), `src/plugins` (plugin platform seperti `offscreen`, `xcb`).
+
+**Peta yang berubah antarversi \[src\].** Folder tidak abadi. Pada `v6.12.1`, `quicktemplates2` menjadi `quicktemplates`, `quickcontrols2` menjadi `quickcontrols`, `quickcontrols2impl` menjadi `quickcontrolsimpl`, `quickdialogs2` menjadi `quickdialogs`, dan `quicknativestyle` pindah ke dalam `quickcontrols`; folder style bertambah (`fluentwinui3`, `native`). Muncul juga `src/qmllint`, `src/qmlformat`, `src/qmlls`, `src/qmltc`, `src/qmlpreview`, serta modul baru seperti `src/effects`, `src/qmlnetwork`, dan `src/quickvectorimage`. Akibatnya, perintah yang memakai jalur `src/quickcontrols2` hanya berlaku untuk seri 6 awal. Selalu mulai dengan `ls src` pada tag Anda.
+
+**Header publik, privat, dan privat-implementasi:**
+
+| Pola nama | Arti | Jaminan | Contoh |
+| --- | --- | --- | --- |
+| `qquickitem.h` (tanpa `_p`) | Header **publik**; ikut terpasang di `QtQuick/` | Kompatibilitas sumber dan biner dalam satu seri mayor **\[dok\]** | `QQuickItem` |
+| `qquickrectangle_p.h` | Header **privat**: deklarasi kelas internal (tetap diekspor agar plugin Qt lain bisa memakainya) | Tidak ada; komentar di tiap berkas menyatakan isinya dapat berubah antarversi tanpa pemberitahuan, bahkan dihapus **\[src\]** | `QQuickRectangle` |
+| `qquickrectangle_p_p.h` | Header privat **implementasi**: kelas `...Private` (pola d-pointer, 14.5.5) | Sama | `QQuickRectanglePrivate` |
+| `qquickrectangle.cpp` | Implementasi | — | `updatePaintNode` |
+
+Di `src/quick` pada 6.4.2 ada **33 header publik, 234 header `_p.h`, dan 44 header `_p_p.h`** **\[uji\]**: sekitar 89 persen header Qt Quick bersifat privat. Konsekuensinya dua arah. Untuk **membaca**, hampir semua kelas menarik (termasuk `QQuickRectangle`) ada di header privat; QML API-nya publik, C++ API-nya tidak. Untuk **memakai**, mengikat aplikasi pada header `_p.h` berarti mengikatnya pada versi Qt tertentu. Di Ubuntu, header privat Qt Quick berada di paket terpisah `qt6-declarative-private-dev` (ada di arsip, tidak terpasang di sandbox) **\[uji\]**. Di Arch, periksa dengan `pacman -Ql qt6-declarative | rg '/private/'` **\[belum diuji lokal\]**.
+
+**Resep pencarian** (dijalankan di `~/src/qtdeclarative-6.4.2`):
+
+```bash
+rg -n 'class .*\bQQuickRectangle\b *:' src/quick                       # (1) deklarasi kelas
+rg -n 'QQuickRectangle::updatePaintNode' src/quick                     # (2) definisi fungsi anggota
+rg --files -g 'qquickrectangle*' src/quick                             # (3) berkas menurut nama
+rg -n 'QML_NAMED_ELEMENT\(Rectangle\)' src                             # (4) nama QML -> kelas C++
+rg -n 'is not available in' src/qml                                    # (5) teks galat -> kode
+rg -n 'Q_PROPERTY\(QColor color' src/quick/items/qquickrectangle_p.h   # (6) properti
+rg --files -g 'Button.qml' src/quickcontrols2                          # (7) berkas QML milik style
+git grep -n 'QQuickRectangle::updatePaintNode' HEAD -- src/quick       # (8) pada revisi tertentu
+```
+
+**Bedah, per resep:**
+
+- (1) `class .*\bQQuickRectangle\b *:` — kata utuh `QQuickRectangle` (`\b` batas kata) diikuti titik dua pewarisan. Pola longgar `class QQuickRectangle` juga cocok dengan `class QQuickRectanglePrivate`, deklarasi maju, dan `friend class`.
+- (2) Nama penuh dengan `::` hanya cocok dengan **definisi**, bukan pemanggilan.
+- (3) `rg --files -g` mendaftar berkas menurut nama tanpa membaca isi.
+- (4) Tanda kurung harus di-escape (`\(`) karena `rg` memakai regex.
+- (5) Pesan galat di source berupa templat (`%1.%2`); cari bagian **tetap** kalimatnya.
+- (6) Properti dengan nama umum muncul di beberapa kelas dalam satu berkas.
+- (7) Satu nama berkas, satu salinan per style; perbandingannya dibahas di 14.5.3.
+- (8) `git grep` dengan revisi mencari tanpa checkout; berguna pada klon berisi banyak tag.
+
+**Hasil uji \[uji, v6.4.2\]:**
+
+- (1) `src/quick/items/qquickrectangle_p.h:128`, yaitu `class Q_QUICK_PRIVATE_EXPORT QQuickRectangle : public QQuickItem`.
+- (2) `src/quick/items/qquickrectangle.cpp:526`.
+- (3) Tepat tiga berkas: `qquickrectangle.cpp`, `qquickrectangle_p.h`, `qquickrectangle_p_p.h`. Glob longgar `*rectangle*` menambah `qquickrectangleextruder`, `qquickpaddedrectangle`, dan `qquickselectionrectangle`, sehingga hasil teratas menyesatkan.
+- (4) `qquickrectangle_p.h:136`, bersama `QML_ADDED_IN_VERSION(2, 0)` di baris berikutnya.
+- (5) Dua hasil: `src/qml/qml/qqmlpropertyvalidator.cpp:172` dan `src/qml/qml/qqmltypecompiler.cpp:380`. Itulah asal galat `"Item.containmentMask" is not available in QtQuick 2.10.` yang muncul di 14.5.5.
+- (6) Tiga hasil di satu berkas: baris 31 (`QQuickPen`, anonim), baris 66 (`QQuickGradientStop`), dan baris 132 (`QQuickRectangle`). Header itu memuat empat kelas: `Pen`, `GradientStop`, `Gradient`, dan `Rectangle`; maka `Rectangle.border` bertipe `QQuickPen`, bukan `Rectangle`.
+- (7) Delapan berkas, satu per style: `basic`, `fusion`, `imagine`, `ios`, `macos`, `material`, `universal`, `windows`.
+- (8) `HEAD:src/quick/items/qquickrectangle.cpp:526`.
+
+**Opsi lain untuk mencari:**
+
+| Alat | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| `rg` | Cepat; regex; mengikuti `.gitignore` | Tidak paham struktur C++ | Pilihan utama (modul ini) |
+| `git grep` | Mencari pada revisi mana pun tanpa checkout | Lebih lambat pada pohon besar | Membandingkan tag |
+| `grep -rn` | Ada di mana-mana | Lambat; menelusuri semua berkas; mencampur dokumentasi dan tes | Mesin tanpa `rg` |
+| `clangd` atau Qt Creator | Lompat ke definisi, hierarki kelas | Perlu `compile_commands.json` atau proyek terbangun **\[belum diuji lokal\]** | Menelusuri alur panjang |
+| Penjelajah daring (cgit, GitHub) | Tanpa unduhan | Pencarian lintas berkas terbatas | Melihat sekilas |
+
+**Praktik terbaik:**
+
+- Mulai dari string **unik**: nama kelas penuh (`QQuickRectangle::updatePaintNode`), teks pesan galat, nama kategori log, nama tes; bukan kata umum seperti `update`.
+- Persempit folder (`src/quick`), jangan seluruh pohon.
+- Lihat **jumlah** hasil sebelum memotongnya: `rg -n 'updatePaintNode' src/quick` memberi 77 baris di 43 berkas, dan hasil teratasnya dokumentasi **\[uji\]**.
+- Baca header dulu (kontrak, `Q_PROPERTY`, sinyal), baru `.cpp` (cara kerja).
+- Selalu catat tag dan jalur lengkap.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Pencarian `class X` menghasilkan banyak hasil salah | Pola terlalu longgar: cocok dengan `XPrivate`, deklarasi maju, `friend` | `class .*\bX\b *:` **\[uji\]** |
+| Hasil teratas berupa dokumentasi atau tes | Urutan hasil tidak menandakan relevansi | Persempit folder; tambah `-g '*.cpp'` atau `-g '!*doc*'` |
+| Nama QML tidak ditemukan di source C++ | Tipe itu ditulis dalam berkas `.qml` (style Controls) atau namanya berbeda dari konvensi | Cari `QML_NAMED_ELEMENT(Nama)` dan `Nama.qml` **\[uji\]** |
+| Folder tak ada pada versi lain | Folder diganti nama (`quickcontrols2` menjadi `quickcontrols` pada 6.12.1) **\[uji\]** | `ls src` pada tag Anda |
+| Aplikasi rusak setelah upgrade Qt | Menyertakan header `_p.h` | Pakai API publik, atau terima keterikatan versi dan uji tiap rilis |
+
+**Referensi:** [Qt Releases](https://doc.qt.io/qt-6/qt-releases.html) · [Rectangle QML Type](https://doc.qt.io/qt-6/qml-qtquick-rectangle.html) · [qtdeclarative (mirror GitHub)](https://github.com/qt/qtdeclarative)
+
+---
+
+### 14.5.2 Membaca header dan implementasi — studi kasus `Rectangle`
+
+*Header adalah janji; implementasi adalah cara janji itu ditepati; tes adalah buktinya.*
+
+**Apa dan mengapa.** Studi kasus ini membaca ulang, pada kode Qt sungguhan, peta dari 11.1 (fase render) dan 14.2 (`QQuickItem` kustom): bagaimana `Rectangle { color: 'tomato' }` menjadi piksel. Hampir setiap aturan yang Anda pelajari untuk menulis item sendiri muncul di sini, ditulis oleh pembuat Qt. Itu tanda bahwa aturan tersebut bukan selera pribadi, melainkan cara kerja framework.
+
+**Konsep dan filosofi.** Tiga langkah baca. (1) **Header adalah kontrak**: baca `Q_PROPERTY`, sinyal, makro `QML_*`, dan anggota `protected` yang `override`. (2) **Implementasi adalah mekanisme**: ikuti satu jalur dari properti sampai hasil, jangan membaca semuanya. (3) **Tanyakan «mengapa begini?»** pada setiap kebiasaan yang tampak aneh; biasanya jawabannya aturan yang sudah Anda kenal. Jalur yang kita ikuti (semua nomor baris pada `v6.4.2`):
+
+```text
+ QML:  Rectangle { color: 'tomato' }
+   |  makro QML_NAMED_ELEMENT(Rectangle)                    qquickrectangle_p.h:136
+   v
+ QQuickRectangle  (header privat, 14.5.1)                   qquickrectangle_p.h:128
+   |  setColor() -> update() -> emit colorChanged()         qquickrectangle.cpp:515
+   v
+ [fase sinkronisasi scene graph]                            (11.1, 14.2; dibuktikan dengan gdb di 14.5.6)
+   QQuickRectangle::updatePaintNode()                       qquickrectangle.cpp:526
+   |  d->sceneGraphContext()->createInternalRectangleNode()                :538
+   v
+ QSGContext::createInternalRectangleNode()   [murni virtual]  qsgcontext_p.h:92
+   |-- QSGDefaultContext   -> QSGDefaultInternalRectangleNode   qsgdefaultcontext.cpp:129
+   '-- QSGSoftwareContext  -> node versi software               adaptations/software/qsgsoftwarecontext.cpp:62
+   v
+ QSGBasicInternalRectangleNode::update() -> updateGeometry()    qsgbasicinternalrectanglenode.cpp:185, 197
+   |  QSGGeometry::DrawTriangleStrip                                                                      :207
+   v
+ material: QSGVertexColorMaterial, atau QSGSmoothColorMaterial bila antialiasing   qsgdefaultinternalrectanglenode.cpp:89
+```
+
+**Langkah 1 — header (kontrak)**, `src/quick/items/qquickrectangle_p.h:128` (dipangkas):
+
+```cpp
+class Q_QUICK_PRIVATE_EXPORT QQuickRectangle : public QQuickItem
+{
+    Q_OBJECT
+    Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged)
+    Q_PROPERTY(QQuickPen * border READ border CONSTANT)
+    Q_PROPERTY(qreal radius READ radius WRITE setRadius NOTIFY radiusChanged)
+    QML_NAMED_ELEMENT(Rectangle)
+    QML_ADDED_IN_VERSION(2, 0)
+public:
+    QQuickRectangle(QQuickItem *parent=nullptr);
+    // ... aksesor, gradient, sinyal (dipangkas) ...
+protected:
+    QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
+private:
+    Q_DISABLE_COPY(QQuickRectangle)
+    Q_DECLARE_PRIVATE(QQuickRectangle)
+};
+```
+
+**Bedah header:**
+
+- `Q_QUICK_PRIVATE_EXPORT` — simbol diekspor dari pustaka Qt Quick agar modul Qt lain dapat memakainya, tetapi headernya privat (14.5.1). Pada 6.12.1 makronya `Q_QUICK_EXPORT` **\[src\]**.
+- `Q_PROPERTY(... NOTIFY colorChanged)` — kontrak ke QML: `color` dapat dibaca, ditulis, dan dipantau oleh binding.
+- `border READ border CONSTANT` — objek `border` tidak pernah diganti; hanya isinya (`QQuickPen`) yang berubah.
+- `QML_NAMED_ELEMENT(Rectangle)` dan `QML_ADDED_IN_VERSION(2, 0)` — nama QML dan versi pertama; dibaca alat registrasi saat build (14.1, 14.3).
+- `updatePaintNode ... override` di bagian `protected` — titik masuk scene graph; dipanggil sistem, bukan kode aplikasi (14.2).
+- `Q_DECLARE_PRIVATE` — pola **d-pointer**: data ada di kelas lain (langkah 2).
+
+**Langkah 2 — kelas privat (data)**, `qquickrectangle_p_p.h` (dipangkas):
+
+```cpp
+class QQuickRectanglePrivate : public QQuickItemPrivate
+{
+    Q_DECLARE_PUBLIC(QQuickRectangle)
+public:
+    // konstruktor: color(Qt::white), gradient(undefined), pen(0), radius(0)
+    QColor color;
+    QJSValue gradient;
+    QQuickPen *pen;
+    qreal radius;
+};
+```
+
+Kelas publik **tidak punya satu pun anggota data**; keempatnya tinggal di sini. Menambah anggota tidak mengubah ukuran dan tata letak kelas publik, sehingga tidak merusak kompatibilitas biner (14.5.5).
+
+**Langkah 3 — konstruktor dan setter**, `qquickrectangle.cpp:315` dan `:515` (blok `#if` untuk Qt 5 dihilangkan):
+
+```cpp
+QQuickRectangle::QQuickRectangle(QQuickItem *parent)
+    : QQuickItem(*(new QQuickRectanglePrivate), parent)
+{
+    setFlag(ItemHasContents);
+}
+
+void QQuickRectangle::setColor(const QColor &c)
+{
+    Q_D(QQuickRectangle);
+    if (d->color == c)
+        return;
+
+    d->color = c;
+    update();
+    emit colorChanged();
+}
+```
+
+**Bedah:**
+
+- `QQuickItem(*(new QQuickRectanglePrivate), parent)` — konstruktor basis khusus yang menerima objek privat yang sudah dibuat; begitulah d-pointer milik subkelas terpasang sejak awal.
+- `setFlag(ItemHasContents)` — tanpa flag ini scene graph tidak pernah memanggil `updatePaintNode` (14.2).
+- `Q_D(QQuickRectangle)` — makro yang menyediakan variabel `d` bertipe `QQuickRectanglePrivate *`.
+- `if (d->color == c) return;` — setter yang baik: tidak ada perubahan berarti tidak ada sinyal dan tidak ada render ulang; ini juga mencegah putaran binding tak berujung (14.1).
+- `update()` lalu `emit colorChanged()` — `update()` menandai item kotor agar frame berikutnya memanggil `updatePaintNode`; `emit` memberi tahu binding QML. Setter **tidak menggambar apa pun**.
+
+**Langkah 4 — `updatePaintNode`**, `qquickrectangle.cpp:526` (dipangkas; bagian pena, radius, antialiasing, dan gradien diringkas):
+
+```cpp
+QSGNode *QQuickRectangle::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data)
+{
+    Q_UNUSED(data);
+    Q_D(QQuickRectangle);
+
+    if (width() <= 0 || height() <= 0
+            || (d->color.alpha() == 0 && (!d->pen || d->pen->width() == 0 || d->pen->color().alpha() == 0))) {
+        delete oldNode;
+        return nullptr;
+    }
+
+    QSGInternalRectangleNode *rectangle = static_cast<QSGInternalRectangleNode *>(oldNode);
+    if (!rectangle) rectangle = d->sceneGraphContext()->createInternalRectangleNode();
+
+    rectangle->setRect(QRectF(0, 0, width(), height()));
+    rectangle->setColor(d->color);
+    // ... pena (border), radius, antialiasing, gradien ...
+    rectangle->update();
+    return rectangle;
+}
+```
+
+**Bedah:**
+
+- **Guard** — bila tidak ada yang terlihat (ukuran nol, atau warna dan garis tepi sama-sama transparan), node lama dihapus dan fungsi mengembalikan `nullptr`. Itu aturan 14.2: tidak ada yang digambar berarti tidak ada node.
+- **Pakai ulang `oldNode`** — `oldNode` adalah node yang dikembalikan pemanggilan sebelumnya; node baru dibuat hanya bila belum ada. Karena itu satu `Rectangle` tidak membuat node baru tiap frame.
+- **Pabrik `sceneGraphContext()`** — node tidak dibuat dengan `new` langsung, sehingga backend (RHI bawaan atau renderer software) bebas memilih kelas node-nya.
+- **Hanya menyalin data** — fungsi membaca `d->...` dan memasangnya ke node; ia tidak membuat objek QML dan tidak menyentuh JavaScript. Ia berjalan pada fase sinkronisasi, saat thread GUI menunggu (dibuktikan di 14.5.6).
+- **`rectangle->update()`** — node membangun ulang geometri hanya bila ada yang berubah (langkah 5).
+
+**Langkah 5 — node, material, geometri** (6.4.2):
+
+| Berkas dan baris | Peran |
+| --- | --- |
+| `qsgcontext_p.h:92` | `createInternalRectangleNode()` murni virtual: pabrik node |
+| `qsgdefaultcontext.cpp:129` | Implementasi untuk backend RHI (bawaan) |
+| `adaptations/software/qsgsoftwarecontext.cpp:62` | Implementasi untuk renderer software |
+| `qsgdefaultinternalrectanglenode_p.h:39` | `QSGDefaultInternalRectangleNode` (turunan `QSGBasicInternalRectangleNode`); memegang dua material: `m_material` (`QSGVertexColorMaterial`) dan `m_smoothMaterial` (`QSGSmoothColorMaterial`) |
+| `qsgdefaultinternalrectanglenode.cpp:89` | `updateMaterialAntialiasing()`: antialiasing aktif memakai material halus |
+| `qsgdefaultinternalrectanglenode.cpp:97` | `updateMaterialBlending()`: blending hanya bila ada transparansi (warna, gradien, atau garis tepi) |
+| `qsgdefaultinternalrectanglenode.cpp:66` | `QSGSmoothColorMaterial::compare()` selalu mengembalikan 0: seluruh keadaan ada di atribut vertex, jadi semua material ini dianggap sama dan dapat digabung (batching, 11.1) |
+| `qsgbasicinternalrectanglenode.cpp:185` | `update()`: bila geometri kotor, bangun ulang, hitung blending, lalu `markDirty` |
+| `qsgbasicinternalrectanglenode.cpp:197` | `updateGeometry()`; mode gambar `DrawTriangleStrip` di baris 207 |
+
+Node yang sama dipakai bersama oleh komponen lain: `createInternalRectangleNode` dipanggil juga dari `MouseArea`, `MultiPointTouchArea`, kursor `TextEdit`, dan `QQuickTextNode` **\[src\]**. Satu mesin gambar persegi, banyak pemakai.
+
+**Apa yang diajarkan `Rectangle` tentang item kustom** (cocokkan dengan 14.2):
+
+| Aturan item kustom | Bukti di `Rectangle` |
+| --- | --- |
+| Pasang `ItemHasContents` di konstruktor | `qquickrectangle.cpp:318` |
+| Setter: bandingkan, ubah, `update()`, lalu `emit` | `setColor`, `qquickrectangle.cpp:515` |
+| Data di d-pointer, bukan di kelas publik | `qquickrectangle_p_p.h` |
+| `updatePaintNode` hanya menyalin data ke node | `qquickrectangle.cpp:526` sampai 592 |
+| Pakai ulang `oldNode`; kembalikan `nullptr` bila tak ada yang digambar | awal `updatePaintNode` |
+| Buat node lewat pabrik konteks, bukan `new` langsung | `qquickrectangle.cpp:538` |
+| Material yang sama dapat digabung | `qsgdefaultinternalrectanglenode.cpp:66` |
+
+**Hasil uji \[uji, 6.4.2 dan 6.12.1\]:**
+
+- `QQuickRectangle::updatePaintNode` mulai di baris 526 dengan panjang 63 baris pada 6.4.2, dan mulai di baris 774 dengan panjang 92 baris pada 6.12.1. Perbandingannya: 32 baris bertambah, 3 baris hilang.
+- Perubahan pada 6.12.1 **\[src\]**: (1) guard juga memeriksa gradien, sehingga persegi berwarna transparan tetapi bergradien tidak lagi dilewati; (2) lebar garis tepi dibulatkan dengan memperhitungkan `devicePixelRatio` di item, sehingga node dipanggil `setAligned(false)`; (3) radius per sudut (`topLeftRadius` dan kawan-kawan) dengan `REVISION(6, 7)`, yaitu sejak Qt 6.7, disimpan di struktur tambahan yang baru dialokasikan bila dipakai; (4) makro ekspor menjadi `Q_QUICK_EXPORT`.
+- Yang bertahan antarversi adalah **polanya**: konstruktor dengan `ItemHasContents`, setter, `oldNode`, dan pabrik konteks. Yang berubah adalah detail fitur.
+
+Perintah pembanding:
+
+```bash
+f=src/quick/items/qquickrectangle.cpp
+diff -u <(sed -n '/QQuickRectangle::updatePaintNode/,/^}/p' ~/src/qtdeclarative-6.4.2/$f) \
+        <(sed -n '/QQuickRectangle::updatePaintNode/,/^}/p' ~/src/qtdeclarative-6.12.1/$f)
+```
+
+**Opsi lain untuk memahami sebuah kelas:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Header lalu `.cpp` (ini) | Kontrak dulu, mekanisme kemudian | Perlu tahu nama berkas (14.5.1) | Hampir selalu |
+| Komentar `qdoc` di `.cpp` (`\qmltype Rectangle` di baris 269) | Penjelasan perilaku dari penulisnya | Bisa tertinggal dari kode | Awal membaca **\[src\]** |
+| Tes upstream (14.5.7) | Perilaku diperlihatkan lewat contoh | Tidak menjelaskan alasan | Memastikan perilaku yang diharapkan |
+| Jejak `gdb` (14.5.6) | Urutan panggilan yang benar-benar terjadi | Perlu simbol; hanya jalur yang dijalankan | Membuktikan jalur yang dibaca |
+| Riwayat git fungsi (14.5.5) | Alasan sebuah perubahan | Perlu riwayat | «Mengapa kode ini aneh?» |
+
+**Praktik terbaik:**
+
+- Ikuti **satu jalur** (`color` dari QML sampai piksel); abaikan gradien dan pena sampai Anda memerlukannya.
+- Baca fungsi dengan tiga pertanyaan: apa yang dijaga (guard), apa yang dibuat, apa yang dikembalikan.
+- Bandingkan dua tag dengan `diff` untuk melihat evolusi; yang bertahan adalah pola, yang berubah adalah detail.
+- Tiru **pola**, bukan baris: Qt memakai beberapa lisensi (LGPL-3.0, GPL-2.0/3.0, dan komersial; lihat folder `LICENSES`) **\[src\]**, jadi menyalin kode mentah ke proyek Anda perlu pemeriksaan lisensi.
+- Jangan mengandalkan detail internal (jenis node, material) di kode aplikasi.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Menyimpulkan «warna langsung digambar» dari `setColor` | `setColor` hanya menandai kotor; menggambar terjadi di `updatePaintNode` pada sinkronisasi berikutnya | Ikuti `update()` sampai `updatePaintNode` (alur 11.1) |
+| Mengira `Rectangle` membuat node baru tiap frame | `oldNode` dipakai ulang; node baru hanya bila belum ada | Baca baris `static_cast` pada `oldNode` |
+| Menyalin pola 6.4.2 ke proyek 6.12 tanpa memeriksa | Detail berubah (DPR, radius per sudut) | `diff` dua tag |
+| Memakai kelas dari header `_p.h` di aplikasi | Header privat tidak berjanji apa pun | 14.5.1 |
+| Menyimpulkan hanya dari membaca | Jalur yang dibaca mungkin bukan yang berjalan (backend software berbeda dari RHI) | Buktikan dengan `gdb` (14.5.6) |
+
+**Referensi:** [Rectangle QML Type](https://doc.qt.io/qt-6/qml-qtquick-rectangle.html) · [Qt Quick Scene Graph](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html) · [Qt Releases](https://doc.qt.io/qt-6/qt-releases.html)
+
+---
+
+### 14.5.3 Membaca Controls — template, style, pemilihan style
+
+*Kontrol punya dua lapis: otak (perilaku) di C++, wajah (tampilan) di QML.*
+
+**Apa dan mengapa.** `Button` yang Anda pakai setiap hari ternyata dua lapis: **template**, kelas C++ (`QQuickButton`) di modul `QtQuick.Templates` yang memegang perilaku, dan **style**, berkas QML (`Button.qml`) yang memasang tampilan. Memahami pemisahan ini menjawab pertanyaan dari 9.2 dan 14.4: mengapa kustomisasi dilakukan dengan mengganti `background` dan `contentItem`, mengapa style bisa ditukar tanpa menyentuh logika, dan bagaimana membangun pustaka UI sendiri yang tetap memiliki fokus, keyboard, dan aksesibilitas yang benar.
+
+**Konsep dan filosofi.** Pemisahan perilaku dan tampilan, sama semangatnya dengan model dan view di 7.x: template tidak menggambar apa pun; style tidak memikirkan logika klik. Keduanya bertemu di dua properti: `background` dan `contentItem`.
+
+```text
+ Anda menulis:  Button { text: 'Simpan' }                       (import QtQuick.Controls)
+       |
+       v
+ STYLE (QML)    src/quickcontrols2/<style>/Button.qml
+                T.Button { contentItem: ...;  background: ... }
+       |  mewarisi
+       v
+ TEMPLATE (C++) QQuickButton -> QQuickAbstractButton -> QQuickControl -> QQuickItem
+                modul QtQuick.Templates (src/quicktemplates2/)
+                perilaku: down, pressed, checked, klik, fokus, keyboard, hover, aksesibilitas, font, locale
+```
+
+**Langkah 1 — template (C++).** Pada `v6.4.2`, `qquickbutton_p.h` mendeklarasikan `class Q_QUICKTEMPLATES2_PRIVATE_EXPORT QQuickButton : public QQuickAbstractButton`, bernama QML `Button` lewat `QML_NAMED_ELEMENT(Button)` dan `QML_ADDED_IN_VERSION(2, 0)` **\[src\]**. Tiga kelas bertumpuk, masing-masing menambah lapisan:
+
+| Kelas | Berkas | Menambahkan (contoh yang saya verifikasi) |
+| --- | --- | --- |
+| `QQuickControl` | `qquickcontrol_p.h` | `background`, `contentItem`, `padding`, `spacing`, inset (`leftInset` dan kawan-kawan), `implicitContentWidth`, `implicitBackgroundWidth`, `font`, `locale`, `mirrored`, `focusPolicy`, `visualFocus`, `hovered`, `hoverEnabled`, `wheelEnabled` |
+| `QQuickAbstractButton` | `qquickabstractbutton_p.h` | `text`, `down`, `pressed`, `checked`, `checkable`, `autoRepeat`, `icon` dan `display` (keduanya `REVISION(2, 3)`), sinyal `pressAndHold`, penanganan mouse, sentuh, dan keyboard, serta properti dan peran aksesibilitas |
+| `QQuickButton` | `qquickbutton_p.h` | `flat` dan `highlighted` |
+
+**Langkah 2 — style (QML).** `src/quickcontrols2/basic/Button.qml` (46 baris pada 6.4.2, dipangkas):
+
+```qml
+import QtQuick
+import QtQuick.Controls.impl
+import QtQuick.Templates as T
+
+T.Button {
+    id: control
+
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding)
+
+    padding: 6
+    spacing: 6
+    // ... ikon, warna dari control.palette ...
+
+    contentItem: IconLabel {
+        spacing: control.spacing
+        mirrored: control.mirrored
+        display: control.display
+        icon: control.icon
+        text: control.text
+        font: control.font
+        // color: ...
+    }
+
+    background: Rectangle {
+        implicitWidth: 100
+        implicitHeight: 40
+        // visible, color (dari control.palette dan state), border ...
+    }
+}
+```
+
+**Bedah:**
+
+- `import QtQuick.Templates as T` — namespace `T` supaya `T.Button` (template) tidak bertabrakan dengan nama `Button` yang sedang didefinisikan berkas ini.
+- Akar `T.Button` — berkas ini **adalah** tipe `Button` untuk style Basic; semua perilaku diwarisi dari template.
+- `implicitWidth` dan `implicitHeight` — diambil dari **dua** sumber, ukuran ideal `background` (ditambah inset) dan `contentItem` (ditambah padding), lalu dipilih yang lebih besar. Properti `implicitBackgroundWidth` dan `implicitContentWidth` disediakan template.
+- `contentItem: IconLabel` — tipe bantu dari `QtQuick.Controls.impl` (kelas C++ `QQuickIconLabel`) yang menggabungkan ikon dan teks.
+- `background: Rectangle` — ini yang tampak sebagai tombol; warnanya berasal dari `control.palette` dan state template (`down`, `checked`, `flat`, `highlighted`, `visualFocus`). Tampilan hanya **membaca** state; template yang menghitungnya.
+
+**Langkah 3 — buktikan rantainya** (program penyelidik 14.5.0, dijalankan untuk empat style) **\[uji, 6.4.2\]**:
+
+| Style | Tipe QML `Button` | `background` | `contentItem` |
+| --- | --- | --- | --- |
+| Basic | `Button_QMLTYPE_1` lalu `QQuickButton` | `QQuickRectangle` | `QQuickIconLabel` |
+| Fusion | `Button_QMLTYPE_2` lalu `QQuickButton` | `ButtonPanel_QMLTYPE_1` lalu `QQuickRectangle` | `QQuickIconLabel` |
+| Material | `Button_QMLTYPE_7` lalu `QQuickButton` | `QQuickRectangle` | `QQuickIconLabel` |
+| Universal | `Button_QMLTYPE_1` lalu `QQuickButton` | `QQuickRectangle` | `QQuickIconLabel` |
+
+Keempatnya berujung pada rantai yang sama: `QQuickButton`, `QQuickAbstractButton`, `QQuickControl`, `QQuickItem`, `QObject`. Yang berbeda hanya lapisan QML di atasnya. Panjang `Button.qml` per style pada 6.4.2 **\[uji\]**: `macos` 12 baris (hanya mendelegasikan), `fusion` dan `windows` 43, `basic` 46, `ios` 49, `universal` 56, `imagine` 65, `material` 85. Semakin kaya efek visualnya, semakin panjang berkasnya; perilakunya tidak berubah.
+
+**Langkah 4 — buktikan bahwa template berdiri sendiri.** Pertama, `T.Button` tanpa style:
+
+```qml
+import QtQuick
+import QtQuick.Templates as T
+
+T.Button { text: "Kosong" }
+```
+
+Hasil **\[uji\]**: `background` dan `contentItem` keduanya `null`, ukuran implisit 0 kali 0. Template tidak menggambar apa pun. Kedua, perilakunya tetap lengkap tanpa style: tes Qt Quick Test `tst_template.qml` (empat `PASS`) memastikan bahwa menekan **spasi** pada `T.Button` yang terfokus memancarkan `clicked` (`focusPolicy` bernilai 11, yaitu `Qt::StrongFocus`), dan bahwa menekan mouse menyalakan `down` dan `pressed` **\[uji\]**. Ketiga, memberi template wajah sendiri hanya butuh dua properti:
+
+```qml
+import QtQuick
+import QtQuick.Templates as T
+
+T.Button {
+    id: kontrol
+    text: "Simpan"
+    padding: 8
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
+                             implicitContentHeight + topPadding + bottomPadding)
+    contentItem: Text {
+        text: kontrol.text
+        color: kontrol.down ? "white" : "black"
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+    }
+    background: Rectangle {
+        implicitWidth: 100; implicitHeight: 36; radius: 6
+        color: kontrol.down ? "#2563eb" : "#e5e7eb"
+    }
+}
+```
+
+Hasil **\[uji\]**: `implicitWidth` 100 dan `implicitHeight` 36, diambil dari `background` karena teks plus padding lebih kecil. Tombol seperti ini sudah mendapat fokus, penanganan spasi, dan status aksesibilitas dari template; bandingkan dengan kontrol yang ditulis dari `Item` dan `MouseArea`, yang harus menulis semuanya sendiri.
+
+**Dari mana datangnya penanganan spasi?** Ini latihan menelusuri ketika pencarian langsung gagal: `rg -n 'Key_Space' src/quicktemplates2` tidak menghasilkan apa pun **\[uji\]**. Penanganannya ada di `QQuickAbstractButton::keyPressEvent` (`qquickabstractbutton.cpp:1080`) yang bertanya pada `acceptKeyClick()` (baris 204); fungsi itu membaca `QPlatformTheme::ButtonPressKeys`, yaitu **petunjuk tema platform**, bukan konstanta tetap **\[src\]**. Pelajarannya: bila konstanta tidak ditemukan, cari **mekanisme** (`keyPressEvent`), bukan nilainya.
+
+**Langkah 5 — bagaimana style dipilih.** Urutan prioritas dibaca dari `src/quickcontrols2/qquickstyle.cpp` **\[src\]**:
+
+| Prioritas | Sumber | Catatan |
+| --- | --- | --- |
+| 1 | `QQuickStyle::setStyle("Nama")` di kode | Harus dipanggil **sebelum** QML yang mengimpor Controls dimuat; style tidak dapat diganti setelah tipe terdaftar (catatan dokumentasi di source) |
+| 2 | Argumen baris perintah `-style` | Disimpan di `QGuiApplicationPrivate::styleOverride` |
+| 3 | Variabel lingkungan `QT_QUICK_CONTROLS_STYLE` | Cara tercepat untuk mencoba style |
+| 4 | Berkas `qtquickcontrols2.conf`, bagian `[Controls]`, kunci `Style` | Juga memuat kunci `FallbackStyle` |
+| 5 | Bawaan platform | macOS memakai `macOS`, Windows memakai `Windows`, Android memakai `Material`, **Linux memakai `Fusion`**, selainnya `Basic` |
+
+Di sandbox (Linux) tanpa pengaturan apa pun, program penyelidik melaporkan `style : Fusion` **\[uji\]**; blok `#elif defined(Q_OS_LINUX)` memilih `Fusion` di source 6.4.2 dan 6.12.1 **\[src\]**. Banyak orang mengira bawaan Qt Quick Controls adalah Basic; di Linux, bukan.
+
+**Langkah 6 — bagaimana pilihan itu menjadi tipe `Button`.** `QtQuickControls2Plugin::registerTypes` (`qtquickcontrols2plugin.cpp`) memanggil `qmlRegisterModuleImport` dua kali: untuk style **cadangan** (fallback, bawaan Basic) dan style **utama** (pilihan). Hasilnya, `import QtQuick.Controls` ikut mengimpor `QtQuick.Controls.<Style>` secara otomatis. Berkas `qmldir` terpasang memperlihatkan sisi statisnya: `import QtQuick.Controls.impl auto`, lalu `optional import QtQuick.Controls.Fusion auto` dan seterusnya untuk Material, Imagine, Universal, Windows, macOS, iOS **\[uji\]**. Log nyata dengan `QT_LOGGING_RULES="qt.quick.controls.*=true"` **\[uji\]**:
+
+```text
+qt.quick.controls.style: no style (or Default) was specified; checking if we have an appropriate style for this platform
+qt.quick.controls.style: using "Fusion" as a default
+qt.quick.controls.qtquickcontrols2plugin: style: "Fusion" effective style: "Fusion" fallback style: "" effective fallback style: "Basic"
+qt.quick.controls.qtquickcontrols2plugin: calling qmlRegisterModuleImport() to register fallback style ... import "QtQuick.Controls.Basic" ...
+qt.quick.controls.qtquickcontrols2plugin: calling qmlRegisterModuleImport() to register primary style ... import "QtQuick.Controls.Fusion" ...
+qt.quick.controls.styleplugin: registerTypes called with uri QtQuick.Controls.Fusion; plugin name is "Fusion"
+```
+
+Dengan `QT_QUICK_CONTROLS_STYLE=Material`, urutannya sama (fallback Basic, utama Material). Dengan `Basic`, hanya satu pendaftaran muncul, karena style utamanya sudah Basic **\[uji\]**. Fallback inilah yang menutup tipe yang tidak disediakan sebuah style: dokumentasi di source menyatakan bahwa style kustom jatuh ke Basic untuk kontrol yang tidak disediakannya, dan fallback lain dapat dipilih dengan `QQuickStyle::setFallbackStyle` **\[src\]**.
+
+**Opsi lain untuk mengubah tampilan** (lanjutan 9.2):
+
+| Cara | Cakupan | Kapan | Catatan |
+| --- | --- | --- | --- |
+| Ganti style global (`QT_QUICK_CONTROLS_STYLE`, `QQuickStyle::setStyle`, `qtquickcontrols2.conf`) | Seluruh aplikasi | Mengganti tampilan menyeluruh | Pilih sebelum engine memuat QML |
+| Mengganti `background` atau `contentItem` pada satu instans | Satu kontrol | Variasi kecil | Anda ikut bertanggung jawab atas ukuran implisit dan state |
+| Style sendiri (folder berisi `Button.qml` dan kawan-kawan beserta `qmldir`) | Semua kontrol yang Anda sediakan | Design system (14.4) | Tipe yang tak Anda sediakan jatuh ke fallback |
+| Kontrol baru dari template (`T.Button`) | Kontrol baru | Pustaka UI sendiri | Perilaku standar gratis; seluruh tampilan Anda tulis |
+| Kontrol dari `Item` dan `MouseArea` | Kendali penuh | Kasus sangat khusus | Fokus, keyboard, aksesibilitas ditulis sendiri |
+
+**Praktik terbaik:**
+
+- Sebelum mengubah tampilan, baca `Button.qml` style Basic: ia dokumentasi hidup tentang properti mana yang menggerakkan tampilan (`down`, `checked`, `flat`, `visualFocus`, `palette`).
+- Salin pola ukuran implisit dua sumber (`background` dan `contentItem`) saat membuat kontrol sendiri.
+- Pakai `palette` milik kontrol, bukan warna tetap, supaya tema terang dan gelap bekerja.
+- Tetapkan style sebelum membuat engine, dan jangan berharap bisa menggantinya saat aplikasi berjalan.
+- Uji aplikasi dengan lebih dari satu style (`QT_QUICK_CONTROLS_STYLE=...`) di CI: kustomisasi yang diam-diam bergantung pada satu style akan ketahuan.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `background` pengganti tampak berukuran nol | Tidak ada `implicitWidth` dan `implicitHeight` pada `background` | Beri ukuran implisit, seperti `Button.qml` style Basic |
+| `T.Button` tidak menggambar apa pun | Template memang tidak punya tampilan | Beri `background` dan `contentItem` **\[uji\]**: keduanya `null` |
+| Mencari `Key_Space` di template dan tidak menemukan | Tombol aktivasi ditentukan tema platform | Cari mekanismenya: `keyPressEvent`, lalu `acceptKeyClick`, lalu `ButtonPressKeys` **\[src\]** |
+| Tampilan berbeda di Linux padahal style tak diatur | Bawaan Linux adalah Fusion | Atur `QT_QUICK_CONTROLS_STYLE` atau `qtquickcontrols2.conf` **\[uji\]** |
+| `QQuickStyle::setStyle` tidak berefek | Dipanggil setelah QML dimuat | Panggil sebelum `QQmlApplicationEngine` memuat QML **\[src\]** |
+| `ls src/quickcontrols2` gagal pada Qt baru | Folder bernama `quickcontrols` pada 6.12.1 | `ls src` pada tag Anda **\[uji\]** |
+
+**Referensi:** [Customizing Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-customize.html) · [Styling Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-styles.html) · [Button QML Type](https://doc.qt.io/qt-6/qml-qtquick-controls-button.html)
+
+---
+
+### 14.5.4 Membaca mesin QML — jejak impor, plugin, urutan `Component.onCompleted`
+
+*Perilaku yang tampak acak biasanya punya aturan; aturannya hanya belum Anda baca.*
+
+**Apa dan mengapa.** Tiga pertanyaan yang hanya dijawab tuntas oleh source: di mana mesin mencari modul dan memuat plugin (lanjutan 14.3), fungsi mana yang mencetak setiap baris jejak impor, dan mengapa `Component.onCompleted` berjalan dalam urutan tertentu padahal dokumentasi menyebut urutannya tidak terdefinisi. Ketiganya dikerjakan dengan satu teknik.
+
+**Konsep dan filosofi.** Teknik paling berguna ketika Anda belum punya peta: **mulai dari keluaran**. Setiap baris log, pesan galat, atau jejak `gdb` adalah ujung benang. Tarik dari ujungnya: cari teksnya di source, loncat ke fungsi yang mencetaknya, baca ke atas untuk melihat siapa yang memanggil. Lalu kembali ke keluaran untuk membuktikan bahwa bacaan Anda benar. Urutannya selalu **hipotesis, uji, baca, bukti**.
+
+**Bagian A — jejak impor dan plugin.** `Impor.qml` hanya berisi `import QtQuick`, `import QtQuick.Controls`, dan satu `Button`:
+
+```bash
+QML_IMPORT_TRACE=1 qml Impor.qml 2> jejak.txt ; wc -l jejak.txt
+QT_DEBUG_PLUGINS=1 qml Impor.qml 2>&1 | rg 'quick2plugin|controls2plugin'
+```
+
+Hasil uji **\[uji, 6.4.2\]**: jejak impor berisi 162 baris. Cuplikan:
+
+```text
+qt.qml.import: addImportPath: "/usr/lib/x86_64-linux-gnu/qt6/qml"
+qt.qml.import: addLibraryImport: file:///home/claude/lab145/Impor.qml "QtQuick" version ' invalid ' as ""
+qt.qml.import: importExtension: file:///home/claude/lab145/Impor.qml loaded "/usr/lib/x86_64-linux-gnu/qt6/qml/QtQuick/qmldir"
+qt.qml.import: addLibraryImport: file:///home/claude/lab145/Impor.qml "QtQml" version ' 6.4 ' as ""
+```
+
+Dan dari `QT_DEBUG_PLUGINS`:
+
+```text
+qt.core.plugin.loader: Found metadata in lib /usr/lib/x86_64-linux-gnu/qt6/qml/QtQuick/libqtquick2plugin.so, metadata=...
+qt.core.library: "/usr/lib/x86_64-linux-gnu/qt6/qml/QtQuick/libqtquick2plugin.so" loaded library
+qt.core.plugin.loader: Found metadata in lib /usr/lib/x86_64-linux-gnu/qt6/qml/QtQuick/Controls/libqtquickcontrols2plugin.so, metadata=...
+        "className": "QtQuickControls2Plugin",
+```
+
+Setiap awalan pada jejak impor adalah nama fungsi pencetaknya. Pemetaan pada `src/qml/qml/qqmlimport.cpp` (6.4.2) **\[src\]**:
+
+| Awalan di jejak | Fungsi | Baris |
+| --- | --- | --- |
+| `addImportPath:` | `QQmlImportDatabase::addImportPath` | 1628 |
+| `addLibraryImport:` | `QQmlImports::addLibraryImport` | 1202 |
+| `importExtension:` | `QQmlImports::importExtension` | 950 |
+| `addFileImport:` | `QQmlImports::addFileImport` | 1286 |
+| `resolveType:` | `QQmlImports::resolveType` | 450 dan 726 |
+| `updateQmldirContent:` | `QQmlImports::updateQmldirContent` | 1416 |
+
+**Bedah mekanisme:**
+
+- `qt.qml.import` bukan kategori biasa dari makro `Q_LOGGING_CATEGORY`, melainkan objek `QLoggingCategory` buatan sendiri (kelas `QmlImportCategoryHolder`, `qqmlimport.cpp:44`) yang dinyalakan bila variabel lingkungan `QML_IMPORT_TRACE` ada (`DEFINE_BOOL_CONFIG_OPTION` di baris 37, diperiksa di baris 49) **\[src\]**. Karena tetap kategori logging, ia juga menuruti aturan logging: `QT_LOGGING_RULES="qt.qml.import=true"` menghasilkan 162 baris yang sama; tanpa keduanya, 0 baris **\[uji\]**.
+- Plugin: `Q_LOGGING_CATEGORY_WITH_ENV_OVERRIDE` menghubungkan `QT_DEBUG_PLUGINS` dengan kategori `qt.core.plugin.loader` dan `qt.core.library` (`qtbase`, `qlibrary.cpp:53` dan `:54`) serta kategori pabrik plugin (`qfactoryloader.cpp:118`) **\[src\]**.
+- Alur pemuatan: `QPluginLoader::instance()` (`qpluginloader.cpp:139`) memanggil `load()` (`:173`) yang memanggil `QLibraryPrivate::load()` (`qlibrary.cpp:506`); `isPlugin()` (`qlibrary.cpp:692`) memeriksa metadata JSON yang tertanam, itulah baris «Found metadata» di atas **\[src\]**.
+
+Dengan dua keluaran ini, teori 14.3 menjadi terlihat: jalur impor mana yang ditambahkan, berkas `qmldir` mana yang dibaca, dan berkas `.so` plugin mana yang dimuat.
+
+**Bagian B — urutan `Component.onCompleted`.** Ini latihan «telusuri perilaku yang membingungkan» dari kurikulum, dikerjakan dalam empat langkah.
+
+**Langkah 1 — uji (hipotesis).** `urutan/Urutan.qml`:
+
+```qml
+import QtQuick
+
+Item {
+    id: akar
+    Component.onCompleted: console.log("selesai: akar")
+
+    Item {
+        id: a
+        Component.onCompleted: console.log("selesai: a")
+        Item { Component.onCompleted: console.log("selesai: a.1") }
+        Item { Component.onCompleted: console.log("selesai: a.2") }
+    }
+    Item {
+        id: b
+        Component.onCompleted: console.log("selesai: b")
+        Item { Component.onCompleted: console.log("selesai: b.1") }
+    }
+    Timer { running: true; interval: 1; onTriggered: Qt.quit() }
+}
+```
+
+Hasil **\[uji, 6.4.2\]**: `akar`, `b`, `b.1`, `a`, `a.2`, `a.1`. Dua variasi memperjelas polanya: memindahkan `Component.onCompleted` induk ke **akhir** (setelah anak-anaknya) tidak mengubah apa pun; dan pada empat saudara `x`, `akar`, `y`, `z`, hasilnya `akar`, `z`, `y`, `x`. **Aturan teramati:** induk lebih dulu, lalu anak-anaknya dari yang **terakhir** dideklarasikan ke yang pertama, rekursif.
+
+**Langkah 2 — baca (mekanisme).** Tiga potongan source bekerja bersama **\[src\]**. Pertama, daftar objek attached `Component` disisipi di **kepala** (`qqmlcomponentattached_p.h:40`), dan `QQmlComponent::qmlAttachedProperties` (`qqmlcomponent.cpp:1142`) memanggilnya di baris 1152 saat objek attached dibuat:
+
+```cpp
+void insertIntoList(QQmlComponentAttached **listHead)
+{
+    m_prev = listHead;
+    m_next = *listHead;
+    *listHead = this;
+    if (m_next)
+        m_next->m_prev = &m_next;
+}
+```
+
+Kedua, `QQmlObjectCreator::finalize` (`qqmlobjectcreator.cpp:1361`) mengambil dari **kepala** yang sama lalu memancarkan `completed()` (baris 1447 sampai 1455):
+
+```cpp
+while (sharedState->componentAttached) {
+    QQmlComponentAttached *a = sharedState->componentAttached;
+    a->removeFromList();
+    // ...
+    if (QQmlVME::componentCompleteEnabled())
+        emit a->completed();
+    // ...
+}
+```
+
+Masuk di kepala, keluar dari kepala: **LIFO**. Objek attached yang **terakhir dibuat** akan **selesai paling dulu**. Ketiga, mengapa objek attached induk dibuat paling akhir? Generator unit menulis tabel binding tiap objek **per kelompok**, dalam urutan tetap: nilai (termasuk objek anak), penanganan sinyal, properti attached, properti grup, lalu nilai untuk alias (`QmlUnitGenerator`: `qqmlirbuilder.cpp:1690` sampai `1694`). `setupBindings` memproses tabel itu berurutan, sehingga anak-anak (beserta objek attached mereka sendiri) dibuat lebih dulu daripada binding attached `Component` milik induk. Posisi deklarasi `Component.onCompleted` di berkas tidak berpengaruh; itu sebabnya variasi di langkah 1 tidak mengubah hasil.
+
+**Langkah 3 — bukti (gdb).** Pasang breakpoint pada fungsi yang diekspor dan cetak alamat objek (argumen pertama, `$rdi` pada x86-64; arsitektur lain memakai register berbeda, mis. `$x0` pada ARM64 **\[belum diuji lokal\]**). `urutan/Mini.qml` memberi nama dan mencetak alamat setiap objek saat selesai:
+
+```qml
+import QtQuick
+
+Item {
+    id: akar
+    objectName: "akar"
+    Component.onCompleted: console.log("selesai: akar", akar)
+    Item { id: c1; objectName: "c1"; Component.onCompleted: console.log("selesai: c1", c1) }
+    Item { id: c2; objectName: "c2"; Component.onCompleted: console.log("selesai: c2", c2) }
+    Timer { running: true; interval: 1; onTriggered: Qt.quit() }
+}
+```
+
+```text
+# berkas cmds
+set pagination off
+set breakpoint pending on
+break QQmlComponent::qmlAttachedProperties
+commands
+silent
+printf "ATTACHED obj=%p\n", $rdi
+continue
+end
+run
+```
+
+```bash
+gdb -batch -nx -x cmds --args qml urutan/Mini.qml
+```
+
+Hasil **\[uji\]** (alamat berbeda pada tiap proses, tetapi urutannya tetap):
+
+```text
+ATTACHED obj=0x555555646070
+ATTACHED obj=0x55555564b1b0
+ATTACHED obj=0x5555555b9c20
+qml: selesai: akar Mini_QMLTYPE_0(0x5555555b9c20, "akar")
+qml: selesai: c2 QQuickItem(0x55555564b1b0, "c2")
+qml: selesai: c1 QQuickItem(0x555555646070, "c1")
+```
+
+Pencocokan alamat membuktikan **urutan pembuatan**: `c1`, `c2`, lalu `akar`; urutan selesai tepat kebalikannya. Tumpukan panggilan memperkuatnya. Untuk anak, `qmlAttachedProperties` dipanggil dari dalam `setupBindings` milik **anak** yang sendiri berada di dalam `setPropertyBinding` milik induk; untuk `akar`, dari `setupBindings` tingkat akar setelah anak-anak kembali **\[uji\]**:
+
+```text
+(anak)  qmlAttachedPropertiesObject <- QQmlObjectCreator::setPropertyBinding <- setupBindings <- populateInstance
+        <- createInstance <- setPropertyBinding  <- setupBindings <- populateInstance   (milik induk)
+(akar)  qmlAttachedPropertiesObject <- setPropertyBinding <- setupBindings <- populateInstance
+        <- createInstance <- QQmlObjectCreator::create <- QQmlComponentPrivate::beginCreate <- doBeginCreate
+```
+
+**Langkah 4 — kesimpulan dan batas.** Struktur yang sama ada di `v6.12.1`: `qqmlcomponent.cpp:1409` (sisip), `qqmlobjectcreator.cpp:1794` sampai `1802` (loop selesai), dan urutan kelompok binding di `qqmlirbuilder.cpp:1963` sampai `1967` **\[src\]**; saya tidak menjalankan uji urutan pada 6.12 **\[belum diuji lokal\]**. Yang terpenting: dokumentasi menyatakan urutan `onCompleted` **tidak terdefinisi** **\[dok\]**. Aturan di atas adalah **penjelasan perilaku saat ini**, bukan kontrak. Gunakan untuk memahami dan men-debug, jangan untuk merancang.
+
+**Opsi lain untuk menelusuri perilaku engine:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Jejak log (`QML_IMPORT_TRACE`, `QT_DEBUG_PLUGINS`, `QT_LOGGING_RULES`) | Tanpa alat tambahan; berlaku untuk aplikasi yang sudah jadi | Hanya yang sudah diberi log | Selalu pertama |
+| Program QML kecil (`Urutan.qml`) | Cepat; mudah divariasikan | Menunjukkan perilaku, bukan sebab | Membentuk hipotesis |
+| Membaca source dari teks keluaran | Menjelaskan mengapa | Perlu tag yang tepat | Setelah ada keluaran |
+| `gdb` pada fungsi yang diekspor | Urutan panggilan dan pemanggil yang sebenarnya | Fungsi internal tanpa simbol tampil sebagai `??`; argumen perlu pengetahuan ABI | Membuktikan hipotesis |
+| Dokumentasi | Kontrak resmi | Bisa menyatakan «tidak terdefinisi» | Memutuskan apa yang boleh diandalkan |
+
+**Praktik terbaik:**
+
+- Mulai dari keluaran, bukan dari folder: log, galat, dan jejak adalah ujung benang tercepat.
+- Bedakan **perilaku teramati** dari **kontrak**. Bila dokumentasi bilang tidak terdefinisi, jangan membangun logika di atasnya; inisialisasi dari satu titik (akar), sinyal, atau binding.
+- Siklusnya: hipotesis (program kecil), baca (source), bukti (`gdb` atau log), lalu tulis catatan `berkas:fungsi @tag`.
+- Variasikan uji kecil (posisi deklarasi, jumlah saudara) sebelum menyimpulkan aturan.
+- Pilih fungsi **yang diekspor** untuk breakpoint tanpa debug info; fungsi internal baru terbuka dengan simbol debug (14.5.6).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Inisialisasi bergantung pada urutan `Component.onCompleted` antar objek | Urutan tidak dijamin; bergantung struktur dan versi | Satu titik inisialisasi di akar; sinyal atau binding |
+| Menganggap anak selalu selesai sebelum induk | Pada 6.4.2 justru induk lebih dulu **\[uji\]** | Jangan berasumsi; uji pada versi Anda bila perlu memahami |
+| `QML_IMPORT_TRACE` tidak mencetak apa pun | Variabel tidak diteruskan (IDE, layanan) atau stderr tidak ditangkap | Jalankan dari terminal; arahkan `2>` ke berkas |
+| Mencari fungsi pencetak log dengan seluruh kalimat | Pesan di source berupa templat (`%1`) | Cari bagian tetapnya |
+| `gdb` menampilkan `??` pada tumpukan | Fungsi internal tanpa simbol | Pasang debuginfod atau simbol debug (14.5.6) |
+| Breakpoint pada nama fungsi tidak terpasang | Fungsi tidak diekspor atau namanya salah | Cek dengan `info functions` atau pilih fungsi publik di dekatnya |
+
+**Referensi:** [Component QML Type](https://doc.qt.io/qt-6/qml-qtqml-component.html) · [QML Import Statements](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [QLoggingCategory](https://doc.qt.io/qt-6/qloggingcategory.html)
+
+---
+
+### 14.5.5 Evolusi API dan kompatibilitas — d-pointer, revisi, deprecation, tes BIC, riwayat git
+
+*Qt boleh tumbuh besar tanpa merusak aplikasi lama; ada mesin di balik janji itu, dan mesinnya bisa dibaca.*
+
+**Apa dan mengapa.** Kurikulum meminta Anda menelusuri evolusi API, catatan rilis, deprecation, dan arsitektur internal. Pertanyaan praktisnya empat: «apakah aplikasi saya aman setelah upgrade Qt?», «sejak versi berapa fitur X ada?», «apakah API ini akan dihapus?», dan «mengapa perilakunya berubah?». Jawabannya tersebar di beberapa lapis; subbagian ini memetakan lapis-lapis itu dan alat untuk menanyainya.
+
+**Konsep dan filosofi.** Kompatibilitas Qt adalah sebuah **janji** yang ditopang oleh **mekanisme** (kode) dan **pemeriksaan** (tes). Lima lapis, ditambah sejarah:
+
+| Lapis | Pertanyaan | Mekanisme | Tempat membacanya |
+| --- | --- | --- | --- |
+| 1. Janji | Apa yang dijanjikan? | Kebijakan kompatibilitas sumber dan biner dalam satu seri mayor | Halaman Qt Releases **\[dok\]** |
+| 2. Tata letak biner | Bagaimana kelas bertambah tanpa merusak biner lama? | d-pointer; header privat `_p.h` | `qquickrectangle_p.h` dan `_p_p.h` **\[src\]** |
+| 3. Versi API QML | Sejak versi berapa sebuah properti ada? | `QML_ADDED_IN_VERSION`, `REVISION(maj, min)`, `Q_REVISION` | Header `_p.h`; galat «is not available in» **\[uji\]** |
+| 4. Deprecation | Apa yang akan hilang? | Makro `QT_DEPRECATED_VERSION_X_<mayor>_<minor>` dan `QT_DISABLE_DEPRECATED_...` | Header Qt dan kompilasi **\[uji\]** |
+| 5. Pengawasan | Siapa yang memeriksa janji? | Tes BIC (dump tata letak kelas) | `tests/auto/bic` **\[src\]** |
+| + Sejarah | Mengapa dan kapan berubah? | `git log`, `git tag --contains`, baris `[ChangeLog]` | Git **\[uji\]**; halaman What’s New **\[dok\]** |
+
+**Lapis 1 — janji \[dok\].** Qt memakai versi semantik. Dalam satu seri mayor, Qt berupaya menjaga **kompatibilitas sumber** (kode yang dikompilasi dengan Qt 6.0.0 tetap dapat dikompilasi dengan rilis Qt 6 lain, mungkin dengan peringatan deprecation) dan **kompatibilitas biner mundur** (aplikasi yang dibangun secara dinamis terhadap versi lama tetap berjalan terhadap versi lebih baru). Arahnya satu: aplikasi lama pada Qt baru, tidak sebaliknya. Syaratnya: toolchain dan lingkungan sistem yang sama, build dinamis, dan konfigurasi yang sama; pra-rilis serta modul atau API berstatus Technology Preview dikecualikan. Ada pengecualian kompatibilitas sumber yang didaftar di QUIP-6. Qt 6.4 yang saya pakai di sandbox sudah melewati masa dukungan standar, sedangkan 6.12 tercatat dengan dukungan standar sampai 30 September 2031, sesuai pola rilis LTS setiap empat versi minor sejak 6.8 (tabel dukungan pada halaman yang sama).
+
+**Lapis 2 — tata letak biner \[src\].** Dari 14.5.2: `QQuickRectangle` tidak punya anggota data; keempatnya (`color`, `gradient`, `pen`, `radius`) ada di `QQuickRectanglePrivate`. Alasannya biner: menambah anggota data ke kelas publik mengubah ukuran dan tata letaknya, sehingga kode yang sudah dikompilasi rusak. Dengan d-pointer, yang berubah hanya kelas privat, yang tidak pernah terlihat oleh kode pengguna. Header `_p.h` sendiri tidak mendapat janji apa pun (14.5.1).
+
+**Lapis 3 — revisi versi API QML.** Properti dan sinyal yang ditambahkan belakangan diberi nomor versi pertama kemunculannya, supaya `import QtQuick 2.10` tidak diam-diam menerima sesuatu yang baru ada di 2.11:
+
+| Anggota | Penanda | Sumber |
+| --- | --- | --- |
+| `Item.containmentMask` | `REVISION(2, 11)` | `qquickitem.h:115`, 6.4.2 **\[src\]** |
+| `Gradient.orientation` | `REVISION(2, 12)` | `qquickrectangle_p.h:92`, 6.4.2 **\[src\]** |
+| `Control.horizontalPadding` | `REVISION(2, 5)` | `qquickcontrol_p.h:52`, 6.4.2 **\[src\]** |
+| `AbstractButton.icon` dan `display` | `REVISION(2, 3)` | `qquickabstractbutton_p.h:38` dan `:39`, 6.4.2 **\[src\]** |
+| `Rectangle.topLeftRadius` dan kawan-kawan | `REVISION(6, 7)` | 6.12.1 **\[src\]** |
+| `AbstractButton.click()` | `Q_REVISION(6, 8)` | 6.12.1; di 6.4.2 galat «is not a function» **\[uji\]** |
+
+Secara keseluruhan, `src/quicktemplates2` pada 6.4.2 memuat 267 baris dengan `QML_ADDED_IN_VERSION` atau `Q_REVISION` di 68 header `_p.h` **\[uji\]**. Uji nyata pada tipe C++ (`Item`):
+
+```qml
+import QtQuick 2.10
+
+Item { containmentMask: null }
+```
+
+Hasil **\[uji\]**: `"Item.containmentMask" is not available in QtQuick 2.10.` (pesan dari `qqmlpropertyvalidator.cpp:172` dan `qqmltypecompiler.cpp:380`, 14.5.1). Dengan `import QtQuick 2.11`, properti diterima. Pagar yang sama bekerja pada **tipe template** Controls: dengan `import QtQuick.Templates 2.4 as T`, `T.Button { horizontalPadding: 4 }` ditolak dengan `"T.Button.horizontalPadding" is not available in QtQuick.Templates 2.4.`, sedangkan `2.5` diterima **\[uji\]**. Tes upstream `tests/auto/quickcontrols2/revisions` menjaga hal ini: impor `QtQuick.Templates` dan `QtQuick.Controls` versi 2.0 sampai 2.15 harus tetap dapat dibuat, dan `ApplicationWindow.screen` harus tidak tersedia pada Templates 2.0 sampai 2.2 tetapi tersedia pada 2.3 sampai 2.15 **\[src\]**. **Namun** pagar ini tidak sampai ke tipe style: `import QtQuick.Controls 2.4` dengan `Button { horizontalPadding: 4 }` **tetap diterima** padahal propertinya `REVISION(2, 5)` **\[uji\]**. Penjelasan yang konsisten dengan hasil itu: `Button` dari style adalah tipe QML yang memakai `import QtQuick.Templates as T` **tanpa versi** (`basic/Button.qml`, 14.5.3), sehingga versi impor Controls tidak lagi membatasi propertinya. Pelajarannya praktis: jangan menganggap nomor versi impor Controls menjaga Anda dari memakai fitur yang lebih baru; andalkan `qmllint`, tes, dan versi Qt minimum yang Anda tetapkan sendiri.
+
+**Lapis 4 — deprecation \[src, uji\].** `qqmlengine.h:84` (6.4.2):
+
+```cpp
+#if QT_DEPRECATED_SINCE(6, 4)
+    QT_DEPRECATED_VERSION_X_6_4("Import the module from QML instead")
+    bool importPlugin(const QString &filePath, const QString &uri, QList<QQmlError> *errors);
+#endif
+```
+
+Dua penjaga: `QT_DEPRECATED_VERSION_X_6_4(...)` menandai fungsi sebagai usang dengan pesan, dan `#if QT_DEPRECATED_SINCE(6, 4)` **menghilangkan deklarasinya** bila Anda meminta Qt berpura-pura versi usang itu sudah dihapus. Uji kompilasi `depr/depr.cpp` yang memanggil `engine.importPlugin(...)`:
+
+| Kompilasi | Hasil **\[uji\]** |
+| --- | --- |
+| Biasa | `warning: ... 'bool QQmlEngine::importPlugin(...)' is deprecated: Import the module from QML instead [-Wdeprecated-declarations]` |
+| `-DQT_DISABLE_DEPRECATED_BEFORE=0x060400` | `error: 'class QQmlEngine' has no member named 'importPlugin'` |
+| `-DQT_DEPRECATED_WARNINGS_SINCE=0x060400` | Peringatan yang sama dengan kompilasi biasa |
+
+Baris kedua adalah alat upgrade yang berguna: **bangun proyek Anda dengan makro itu bernilai versi tujuan; setiap galat adalah API usang yang harus diganti sebelum upgrade**. Catatan versi untuk makro itu **\[src\]**: pada 6.4.2 yang ada hanya `QT_DISABLE_DEPRECATED_BEFORE` (`qglobal.h`); pada 6.12.1, `QT_DEPRECATED_SINCE` didefinisikan lewat `QT_DISABLE_DEPRECATED_UP_TO` (`qtdeprecationmarkers.h:69`), sedangkan `QT_DISABLE_DEPRECATED_BEFORE` tetap diterima sebagai alias (`qtdeprecationdefinitions.h.in:10` sampai `11`).
+
+**Lapis 5 — pengawasan \[src\].** Qt tidak hanya berjanji, ia memeriksa. `tests/auto/bic/README` menjelaskan: berkas data dipakai oleh `tst_bic` untuk memastikan tidak ada perubahan yang tidak kompatibel secara biner antarrilis; tes dijalankan setelah setiap integrasi yang sukses, hanya di Linux; data dibuat ulang setelah setiap rilis minor; berkas yang dihasilkan memuat tabel virtual, dan tes membandingkan keluaran baru dengan data lama. Contoh pada 6.4.2: `tests/auto/bic/data/` berisi dump `QtQml`, `QtQuick`, `QtQuickTest`, dan `QtQuickWidgets` untuk 6.0.0 dan 6.2.0; `tests/auto/quickcontrols2/bic/data/` berisi dump `QtQuickControls2` dari 5.10.0 sampai 5.14.0 dan 6.0.0 (berkas 6.0.0 panjangnya 14.468 baris) **\[uji\]**. Isinya daftar kelas dengan `size`, `align`, dan tata letak, mis. `Class std::__failure_type / size=1 align=1`. Skrip pembuat data dan tesnya sendiri hidup di repositori `qtqa`, bukan di `qtdeclarative`.
+
+**Sejarah — git dan dokumen.** Riwayat adalah satu-satunya sumber yang menjawab «mengapa». Dengan klon tanpa blob (14.5.0), perintah berikut dijalankan di `qtdeclarative` **\[uji, 22 Desember 2026; keluaran bergantung waktu\]**:
+
+```bash
+git log --follow --no-merges -n 5 --format='%h %ad %s' --date=short -- src/quick/items/qquickrectangle.cpp
+git log -S'setGradientVertical' --format='%h %ad %s' --date=short -- src/quick/items/qquickrectangle.cpp
+git show -s --format='penulis=%ad  commit=%cd' --date=short 9506f274fa
+git tag --contains 9506f274fa --sort=version:refname 'v5.*'
+git show 9506f274fa -- src/quick/items/qquickrectangle_p.h | rg 'REVISION'
+git tag --contains 4c61813534 --sort=version:refname 'v6.*'
+git log --grep='QTBUG-' --no-merges -n 3 --format='%h %ad %s' --date=short -- src/quick/items/qquickrectangle.cpp
+```
+
+Hasilnya, berurutan:
+
+```text
+4cef4eb9d4 2026-11-26 Rectangle: update pixel aligned borders on DPR change
+c1581be955 2026-03-10 Doc: Add alternate text for images in Qt Quick classes and util
+4c61813534 2026-05-18 QtQuick: Provide RESET accessor for Rectangle.color
+01cd43d30e 2025-09-16 Set explicit default security level of all files with default security
+7d3c2da9ff 2025-05-12 Fix Rectangle with gradient and color set to transparent
+
+9506f274fa 2017-10-26 Add support for horizontal gradients in Rectangle
+
+penulis=2017-10-26  commit=2018-05-03
+
+v5.12.0
+v5.12.0-alpha1
+v5.12.0-beta1
+
+REVISION 12   (baris Q_PROPERTY orientation pada gaya lama)
+
+v6.12.0-beta1
+v6.12.0-beta2
+v6.12.0-beta3
+```
+
+**Bedah:**
+
+- `git log --follow -- <berkas>` — riwayat satu berkas, melintasi penggantian nama. Daftar tidak urut tanggal karena `%ad` adalah tanggal **penulis**; `%cd` memberi tanggal commit.
+- `git log -S'teks'` (pickaxe) — commit yang **menambah atau menghapus** jumlah kemunculan `teks`; cara tercepat menemukan «kapan ini ditambahkan». Pada klon tanpa blob ia mengunduh berkas yang dibutuhkan, memakan sekitar 17 detik untuk satu berkas **\[uji\]**. Hasilnya: `setGradientVertical` muncul di commit `9506f274fa`, «Add support for horizontal gradients in Rectangle».
+- `git show -s --format='penulis=%ad commit=%cd'` — tanggal penulis 2017-10-26 tetapi masuk ke repositori 2018-05-03; untuk «kapan tersedia bagi pengguna», tanggal commit lebih jujur.
+- `git tag --contains <sha>` — semua tag yang memuat commit itu. Urutan `version:refname` menempatkan `v5.12.0` sebelum `v5.12.0-alpha1` karena akhiran pra-rilis; yang tertua adalah `alpha1`. Jawabannya: Qt 5.12.
+- `git show <sha> -- <header> | rg REVISION` — memastikan dari sisi kode: pada commit itu `orientation` bertanda `REVISION 12`; pada 6.4.2 tertulis `REVISION(2, 12)` **\[src\]**, yaitu QtQuick 2.12, cocok dengan Qt 5.12.
+- Pola sama untuk fitur baru: `RESET accessor` pada `Rectangle.color` (commit `4c61813534`, 2026-05-18) pertama kali ada di tag `v6.12.0-beta1`, dan `resetColor` memang ada di header 6.12.1 tetapi tidak di 6.4.2 **\[src\]**.
+- `git log --grep='QTBUG-'` — mengaitkan perubahan dengan laporan bug lewat baris `Fixes:` atau `Task-number:` di pesan commit; hasil tiga commit pada contoh ini.
+
+Pesan commit Qt adalah sumber catatan rilis. Contoh dari commit `4c61813534` (nama peninjau dihilangkan), dengan baris `[ChangeLog]` yang kelak muncul di catatan rilis:
+
+```text
+QtQuick: Provide RESET accessor for Rectangle.color
+
+The default color is specified to be white, which is not the
+default-constructed QColor. Provide a way to get the default color back
+after customizing the color.
+
+[ChangeLog][QtQuick] You can now reset the color of a Rectangle (for
+example by assigning undefined to the property in QML).
+
+Change-Id: I...
+Reviewed-by: <nama peninjau>
+```
+
+Untuk membaca **hasil jadi** perubahan antarrilis tanpa git: halaman «What’s New in Qt 6.12» dan «New Classes and Functions in Qt 6.12» (daftar anggota dengan tanda «since 6.12», termasuk bagian New QML Properties) **\[dok\]**. Folder `dist/` di repositori **tidak** membantu untuk seri 6: pada 6.4.2 maupun 6.12.1 isinya hanya `changes-*` sampai `changes-6.0.0` **\[uji\]**.
+
+**Opsi lain untuk mengetahui «sejak versi berapa fitur ini ada»:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Tanda «since» di dokumentasi | Satu pandangan, tanpa unduhan | Tidak selalu lengkap untuk properti lama | Pertama |
+| `QML_ADDED_IN_VERSION` atau `REVISION` di header | Tepat untuk versi API QML | Perlu source dan pemahaman pola Qt 5 versus Qt 6 | Menentukan versi impor |
+| `git log -S` lalu `git tag --contains` | Tepat sampai rilis pertama | Perlu riwayat; pickaxe lambat | Fitur tanpa catatan |
+| What’s New dan New Classes and Functions | Ringkas per rilis | Hanya hal yang dianggap penting | Merencanakan upgrade |
+| Uji pada beberapa versi Qt | Bukti langsung | Perlu beberapa instalasi | Memastikan perilaku, bukan sejarah |
+
+**Praktik terbaik:**
+
+- Sebelum upgrade, bangun dengan `QT_DISABLE_DEPRECATED_BEFORE` bernilai versi tujuan (atau `QT_DISABLE_DEPRECATED_UP_TO` pada Qt baru), perbaiki semua galat, lalu jalankan tes.
+- Tetapkan versi Qt **minimum** yang didukung dan uji di dalamnya; versi impor QML tidak cukup sebagai pagar, terutama pada Controls.
+- Gunakan tanggal **commit** (`%cd`) untuk pertanyaan «kapan tersedia», dan `git tag --contains` untuk «rilis mana».
+- Baca baris `[ChangeLog]` dan `Fixes:` pada pesan commit sebelum menyimpulkan bahwa sebuah perubahan «bug».
+- Jangan bergantung pada header `_p.h`; bila terpaksa, tulis uji yang gagal jelas ketika Qt diperbarui.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Menganggap janji kompatibilitas berlaku dua arah | Janji hanya aplikasi lama pada Qt baru | Bangun dengan Qt minimum yang didukung |
+| Aplikasi rusak setelah upgrade meski «kompatibel» | Memakai header privat, Technology Preview, atau toolchain berbeda | Periksa syarat janji di Qt Releases **\[dok\]** |
+| `git tag --contains` tampak menunjuk rilis final lebih dulu dari pra-rilis | `version:refname` menaruh rilis final sebelum akhiran pra-rilis | Baca seluruh daftar; yang tertua adalah `alpha1` |
+| Memakai `%ad` sebagai tanggal rilis fitur | Itu tanggal penulis; commit bisa masuk berbulan-bulan kemudian | Pakai `%cd` dan `git tag --contains` |
+| Mengandalkan `import QtQuick.Controls 2.x` untuk membatasi fitur | Pagar revisi tidak merata pada tipe QML style **\[uji\]** | `qmllint`, tes, dan versi Qt minimum |
+| Mengompilasi dengan `QT_DISABLE_DEPRECATED_BEFORE` di Qt baru tidak berefek | Makro diganti `..._UP_TO`; alias lama hanya diterima bila ada | Periksa `qtdeprecationdefinitions.h.in` pada tag Anda **\[src\]** |
+
+**Referensi:** [Qt Releases](https://doc.qt.io/qt-6/qt-releases.html) · [What’s New in Qt 6.12](https://doc.qt.io/qt-6/whatsnew612.html) · [New Classes and Functions in Qt 6.12](https://doc.qt.io/qt-6/newclasses612.html) · [Qt Commit Policy](https://wiki.qt.io/Commit_Policy)
+
+---
+
+### 14.5.6 Debugging ke dalam Qt — kategori log, variabel lingkungan, gdb, debuginfod
+
+*Ketika Qt berperilaku aneh, jangan menebak: tanyakan pada Qt sendiri, dari pertanyaan yang murah ke yang mahal.*
+
+**Apa dan mengapa.** Subbagian ini menutup butir «debugging perilaku framework». 14.5.4 sudah memakai sebagian alatnya untuk satu pertanyaan; di sini alat-alat itu disusun menjadi urutan kerja yang bisa dipakai pada pertanyaan apa pun. Kuncinya: naik ke alat yang lebih berat hanya bila alat yang lebih ringan tidak cukup.
+
+**Konsep dan filosofi.** Lima anak tangga:
+
+```text
+ 1. LOG       QT_LOGGING_RULES, QML_IMPORT_TRACE, QT_DEBUG_PLUGINS, QSG_INFO     murah; tanpa alat tambahan
+ 2. TEGAS     QT_FATAL_WARNINGS=1: abort pada peringatan pertama                  menjawab «siapa yang memperingatkan?»
+ 3. BERKAS    strace -e trace=openat: berkas apa yang benar-benar dibuka           kebenaran tingkat sistem berkas
+ 4. BERHENTI  gdb: breakpoint pada fungsi Qt yang diekspor, lalu bt                tahu fungsinya, belum tahu barisnya
+ 5. LIHAT     simbol debug (debuginfod): baris, argumen, variabel lokal           paling informatif, paling berat
+```
+
+**Anak tangga 1 — log kategori.** Qt mengelompokkan log menjadi kategori bernama. Menemukan daftarnya di source adalah soal `rg`:
+
+```bash
+cd ~/src/qtdeclarative-6.4.2
+rg -o -N 'Q_LOGGING_CATEGORY\([A-Za-z0-9_]+, *"[a-z0-9_.]+"' src | sed -E 's/.*"([^"]+)"/\1/' | sort -u | wc -l
+```
+
+Hasil **\[uji, 6.4.2\]**: **123** nama unik: `qt.quick` 83, `qt.qml` 22, `qt.scenegraph` 13, dan `qt.labs` 4. Contoh yang berguna: `qt.qml.binding.removal`, `qt.qml.context`, `qt.qml.diskcache`, `qt.quick.controls.style` (14.5.3), `qt.quick.controls.popup`, `qt.quick.controls.focusframe`, `qt.quick.controls.imageselector`, dan `qt.quick.controls.qtquickcontrols2plugin`. Pola pencarian ini **tidak lengkap**: kategori buatan tangan seperti `qt.qml.import` (14.5.4) tidak terjaring, jadi bila Anda sudah tahu namanya dari keluaran, cari string-nya langsung.
+
+Menyalakan kategori:
+
+```bash
+QT_LOGGING_RULES="qt.quick.controls.*=true" ./build/selidik
+QT_LOGGING_RULES="qt.qml.import=true" qml Impor.qml
+QT_MESSAGE_PATTERN='[%{category}] %{type}: %{message}' QT_LOGGING_RULES="qt.quick.controls.style=true" ./build/selidik
+```
+
+Keluaran pola ketiga **\[uji\]**: `[qt.quick.controls.style] debug: resolving style`. Awas: pola `%{function}` dan `%{file}:%{line}` pada build rilis ini menghasilkan `unknown` dan `unknown:0` **\[uji\]**, karena konteks pesan hanya dikompilasi pada build tertentu. Untuk mengetahui **siapa** yang mencetak, andalkan anak tangga 4.
+
+Selain `QT_LOGGING_RULES`, ada variabel lingkungan khusus. Yang terdokumentasi di `src/quick/doc` untuk scene graph **\[src\]**: `QSG_VISUALIZE`, `QSG_INFO`, `QSG_RHI_BACKEND`, `QSG_RENDER_LOOP`, `QSG_RHI_PREFER_SOFTWARE_RENDERER`, `QSG_RHI_DEBUG_LAYER`, `QSG_RENDER_TIMING`, `QSG_RENDERER_DEBUG`, `QSG_RENDERER_BUFFER_STRATEGY`, `QSG_RENDERER_BATCH_VERTEX_THRESHOLD`, `QSG_RENDERER_BATCH_NODE_THRESHOLD`, dan `QSG_NO_VSYNC`. Contoh **\[uji\]**: `QSG_INFO=1 qml rect.qml` mencetak `qt.scenegraph.general: Loading backend software`, bukti backend yang sedang dipakai, yang menentukan jalur kode mana yang berjalan (lihat anak tangga 4).
+
+**Anak tangga 2 — `QT_FATAL_WARNINGS=1`.** Bila log penuh peringatan dan Anda ingin tahu **siapa** yang pertama memperingatkan, ubah peringatan menjadi abort lalu minta `gdb` menunjukkan tumpukannya. `peringatan.qml`:
+
+```qml
+import QtQuick
+
+Item {
+    Component.onCompleted: {
+        console.warn("ini peringatan uji")
+        console.log("baris ini tak tercapai bila fatal")
+        Qt.quit()
+    }
+}
+```
+
+Hasil **\[uji\]**: tanpa variabel, kedua baris tercetak dan kode keluar 0. Dengan `QT_FATAL_WARNINGS=1` di bawah `gdb`, hanya `qml: ini peringatan uji` yang tercetak, lalu `SIGABRT`; tumpukannya: `abort`, `qAbort()`, `QMessageLogger::warning(char const*, ...)`, lalu frame internal (`???`). Satu kejutan yang saya temui: **sebelum** menyetel `XDG_RUNTIME_DIR`, abort terjadi lebih awal, pada peringatan lingkungan dari `QStandardPaths::writableLocation`, bukan dari kode saya. Peringatan pertama tidak selalu milik Anda; baca `bt`-nya.
+
+**Anak tangga 3 — `strace`.** Log menunjukkan apa yang Qt **putuskan**; `strace` menunjukkan berkas apa yang **benar-benar disentuh**:
+
+```bash
+strace -f -e trace=openat -o st.txt qml Impor.qml
+rg 'qmldir' st.txt
+rg 'plugin\.so' st.txt
+```
+
+Hasil **\[uji\]** untuk `Impor.qml` (14.5.4): 551 baris `openat`. `qmldir` yang dibuka, berurutan: `QtQuick/qmldir`, `QtQml/WorkerScript/qmldir`, `QtQuick/Controls/qmldir`, `Controls/Fusion/qmldir`, `Controls/Basic/qmldir`, `Controls/impl/qmldir`, `QtQuick/Templates/qmldir`, dan `Controls/Fusion/impl/qmldir`. Plugin yang dibuka: `libqtquick2plugin.so` (dua kali: periksa metadata, lalu muat), `libworkerscriptplugin.so`, dan `libqtquickcontrols2plugin.so`. Ada 17 percobaan gagal (`ENOENT`) pada `qmldir` atau plugin, yaitu jalur impor yang diperiksa tetapi tidak berisi modulnya. Fusion (style utama) dibuka sebelum Basic (fallback), padahal log di 14.5.3 menunjukkan Basic yang didaftarkan lebih dulu; alasan urutan pemrosesan impor modul itu tidak saya telusuri di source.
+
+**Anak tangga 4 — `gdb` tanpa simbol debug.** Fungsi yang **diekspor** pustaka punya nama di tabel simbol dinamis, jadi `gdb` bisa memasang breakpoint dan mencetak tumpukan walau tanpa debug info. Berkas perintah `cmds`:
+
+```text
+set pagination off
+set breakpoint pending on
+break QQuickRectangle::updatePaintNode
+run
+bt 12
+info symbol $pc
+kill
+```
+
+```bash
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software gdb -batch -nx -x cmds --args qml rect.qml
+```
+
+Hasil **\[uji, 6.4.2\]**:
+
+```text
+#0  QQuickRectangle::updatePaintNode(QSGNode*, QQuickItem::UpdatePaintNodeData*) ()
+#1  QQuickWindowPrivate::updateDirtyNode(QQuickItem*) ()
+#2  QQuickWindowPrivate::updateDirtyNodes() ()
+#3  QQuickWindowPrivate::syncSceneGraph() ()
+#4  ??? ()
+#5  ??? ()
+#6  QWindow::event(QEvent*) ()
+#7  QCoreApplication::notifyInternal2(QObject*, QEvent*) ()
+#8  QGuiApplicationPrivate::processExposeEvent(QWindowSystemInterfacePrivate::ExposeEvent*) ()
+#9  QWindowSystemInterface::sendWindowSystemEvents(QFlags<QEventLoop::ProcessEventsFlag>) ()
+QQuickRectangle::updatePaintNode(...) + 8 in section .text of /lib/x86_64-linux-gnu/libQt6Quick.so.6
+```
+
+**Cara membaca:** frame #1 sampai #3 adalah fase sinkronisasi scene graph dari 11.1 dan 14.5.2 (`syncSceneGraph`, `updateDirtyNodes`, `updateDirtyNode`), tepat di atas `updatePaintNode`. Ini membuktikan bahwa jalur yang Anda baca di 14.5.2 benar-benar berjalan. Frame #6 sampai #9 memperlihatkan bahwa pada backend **software**, sinkronisasi dipicu oleh peristiwa expose di thread GUI; pada render loop berutas, menurut 11.1, fungsi ini berjalan di thread render saat thread GUI menunggu. Frame `???` adalah fungsi internal yang tidak diekspor; namanya baru terbuka dengan simbol debug. Untuk mengecek apakah sebuah fungsi dapat dipasangi breakpoint: `gdb -batch -nx -ex 'info functions QQuickRectangle::updatePaintNode' /usr/lib/x86_64-linux-gnu/libQt6Quick.so.6` menampilkannya di bawah «Non-debugging symbols» **\[uji\]**.
+
+**Anak tangga 5 — simbol debug dengan debuginfod.** Dengan simbol, `gdb` menampilkan berkas dan baris, argumen, dan variabel lokal. Arch menyediakan layanan **debuginfod** (`https://debuginfod.archlinux.org`); `gdb` mengunduh berkas debug otomatis dari server yang tercantum di variabel `DEBUGINFOD_URLS`, dan `libelf` (dependensi `gdb`) memasang `/etc/profile.d/debuginfod.sh` yang mengisinya saat login **\[dok, Arch Wiki\]**. Sesi yang diharapkan (sandbox saya tidak dapat menjangkau server Arch, jadi bagian ini **\[belum diuji lokal\]**):
+
+```bash
+echo $DEBUGINFOD_URLS                      # berisi https://debuginfod.archlinux.org
+gdb --args qml rect.qml
+(gdb) set debuginfod enabled on
+(gdb) break QQuickRectangle::updatePaintNode
+(gdb) run
+(gdb) bt 6                                 # kini dengan berkas:baris dan argumen
+(gdb) print d->color                       # variabel lokal, bila simbolnya tersedia
+```
+
+Catatan: pada sesi sandbox saya mematikan unduhan dengan `set debuginfod enabled off` agar keluaran deterministik; perintah itu diterima `gdb` Ubuntu **\[uji\]**. Agar `gdb` menampilkan **kode** pada baris tersebut, samakan source: gunakan klon pada tag yang sama dengan Qt terpasang (14.5.0) lalu arahkan dengan `set substitute-path <jalur build di debug info> ~/src/qtdeclarative-<ver>`; `info source` setelah berhenti memperlihatkan jalur yang diharapkan **\[belum diuji lokal\]**.
+
+**Apa yang dijawab tiap anak tangga:**
+
+| Anak tangga | Menjawab | Tidak menjawab | Biaya |
+| --- | --- | --- | --- |
+| 1. Log | Apa yang Qt putuskan (style, impor, backend) | Siapa yang memanggil | Rendah |
+| 2. Peringatan fatal | Dari mana peringatan pertama berasal | Peringatan yang tidak ada | Rendah, ditambah `gdb` |
+| 3. `strace` | Berkas mana yang dibuka atau gagal dibuka | Mengapa Qt memilihnya | Sedang |
+| 4. `gdb` tanpa simbol | Urutan fungsi yang diekspor | Baris, argumen, variabel | Sedang |
+| 5. `gdb` dengan simbol | Baris, argumen, variabel lokal | Perlu source yang cocok | Tinggi: unduhan dan penyelarasan source |
+
+**Opsi lain:**
+
+| Alat | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Qt Creator (antarmuka debugger) | Visual; terintegrasi dengan proyek | Tetap memerlukan simbol untuk kode Qt | Sesi interaktif panjang |
+| `lldb` | Pengganti `gdb` yang lazim | Perintahnya berbeda **\[belum diuji lokal\]** | Preferensi atau toolchain `clang` |
+| `rr` (rekam dan putar ulang) | Mundur dalam waktu | Perlu dukungan perangkat keras **\[belum diuji lokal\]** | Bug sporadis |
+| Debugger dan profiler QML (12.1, 11.4) | Memahami level QML (binding, JS) | Tidak menembus ke C++ Qt | Pertanyaan tentang kode QML Anda |
+
+**Praktik terbaik:**
+
+- Naik anak tangga satu per satu; log dulu, `gdb` terakhir.
+- Tulis sesi `gdb` sebagai berkas perintah (`-batch -x`) agar dapat diulang dan dilampirkan pada laporan bug (14.5.8).
+- Catat versi Qt, platform (`QT_QPA_PLATFORM`), dan backend (`QSG_INFO=1`): jalur kode bisa berbeda antara software dan RHI.
+- Setel `XDG_RUNTIME_DIR` pada sesi SSH atau CI agar peringatan lingkungan tidak menutupi peringatan Anda.
+- Pasang breakpoint pada fungsi **publik atau diekspor**; periksa dengan `info functions` pada pustakanya.
+- Simpan **keluaran**, bukan hanya kesimpulan, sebagai bukti.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `abort` saat program baru mulai dengan `QT_FATAL_WARNINGS=1` | Peringatan lingkungan (mis. `XDG_RUNTIME_DIR`) | `bt` dulu; setel variabel yang hilang **\[uji\]** |
+| `%{function}` dan `%{line}` bernilai `unknown` | Build rilis tanpa konteks pesan | Gunakan `gdb`, atau build yang menyertakan konteks pesan **\[uji\]** |
+| Breakpoint «pending» tidak pernah terpicu | Nama salah, fungsi tidak diekspor, atau jalur tidak dijalankan (backend lain) | `info functions`; periksa `QSG_INFO=1` **\[uji\]** |
+| Banyak frame `???` | Fungsi internal tanpa simbol | debuginfod atau paket simbol debug |
+| `gdb` batch tidak berhenti | Program tetap berjalan setelah perintah terakhir | Akhiri berkas perintah dengan `kill` **\[uji\]** |
+| Hasil berbeda dengan mesin teman | Versi, platform, atau backend render berbeda | Bandingkan `QSG_INFO`, platform, dan versi |
+
+**Referensi:** [Debuginfod — Arch Wiki](https://wiki.archlinux.org/title/Debuginfod) · [QLoggingCategory](https://doc.qt.io/qt-6/qloggingcategory.html) · [Qt Quick Scene Graph](https://doc.qt.io/qt-6/qtquick-visualcanvas-scenegraph.html)
+
+---
+
+### 14.5.7 Tes sebagai dokumentasi — membaca dan menjalankan tes upstream
+
+*Dokumentasi bisa tertinggal dari kode; tes yang lulus tidak bisa.*
+
+**Apa dan mengapa.** Subbagian ini menjawab cek pemahaman kurikulum, «mengapa tes di repositori Qt berguna sebagai dokumentasi?», dan menjadikan contoh minimal `ls tests/auto` sebuah teknik. Tes upstream adalah kumpulan contoh yang dijaga mesin: bila perilaku berubah, tes ikut berubah atau gagal. Tiga manfaatnya: **spesifikasi perilaku** (urutan sinyal, nilai bawaan), **contoh minimal** (berkas QML data yang kecil dan siap jalan), dan **bukti** untuk laporan bug (14.5.8).
+
+**Konsep dan filosofi.** Tiga sumber menjawab tiga pertanyaan berbeda: dokumentasi menjawab «apa yang dijanjikan?», source menjawab «bagaimana caranya?», tes menjawab «apa yang dijaga agar tetap benar?». Bila ketiganya sepakat, Anda boleh bergantung. Bila tes bisu tentang suatu perilaku, jangan menganggapnya dijamin. Contohnya urutan `Component.onCompleted` (14.5.4): saya mencari `completed.*order` di `tests/auto/qml` dan tidak menemukan apa pun, padahal 663 berkas QML di sana memakai `Component.onCompleted` **\[uji\]**; urutannya dipakai di mana-mana tetapi tidak dijadikan kontrak.
+
+**Peta tes `qtdeclarative` pada 6.4.2 \[uji\].** Ada 297 berkas `tst_*.cpp` (Qt Test, C++), 180 berkas `tst_*.qml` (Qt Quick Test, dijalankan `qmltestrunner`), dan 4.962 berkas QML di bawah `tests/auto`, sebagian besar data tes. Folder tingkat atas: `bic`, `cmake`, `core`, `guiapplauncher`, `particles`, `qml`, `qmldom`, `qmlls`, `qmltest`, `qmltest-blacklist`, `quick`, `quickcontrols2`, `quickdialogs`, `quicktest`, `quickwidgets`, dan `toolsupport`.
+
+| Anda ingin tahu tentang | Lihat | Contoh |
+| --- | --- | --- |
+| Mesin QML (binding, komponen, impor, plugin) | `tests/auto/qml/<nama>` (92 folder) | `qqmlcomponent`, `qqmlecmascript`, `qqmlimport`, `qqmlmoduleplugin`, `qqmlproperty` |
+| Item Qt Quick | `tests/auto/quick/<nama>` | `qquickrectangle` |
+| Perilaku kontrol | `tests/auto/quickcontrols2/controls/data/tst_<nama>.qml` | `tst_button.qml` |
+| Versi impor, style, kustomisasi | `tests/auto/quickcontrols2/revisions`, `styleimports`, `customization` | `revisions` (14.5.5) |
+| Kompatibilitas biner | `tests/auto/bic`, `tests/auto/quickcontrols2/bic` | 14.5.5 |
+
+**Dua gaya tes.** (1) **C++ dengan data QML**: `tst_<kelas>.cpp` memuat berkas dari `data/` dan memeriksa hasilnya; nama fungsi `tst_<kelas>::<perilaku>()`, dan varian data-driven memakai fungsi `<nama>_data()`. (2) **QML murni**: `tst_<nama>.qml` dengan `TestCase` dan fungsi `test_...`, dijalankan `qmltestrunner` (12.3).
+
+**Studi A — `Rectangle` (C++).** `tests/auto/quick/qquickrectangle/` berisi `tst_qquickrectangle.cpp` dan folder `data/` **\[uji\]**. Fungsi tesnya: `color`, `gradient`, `gradient_border`, `gradient_separate`, `gradient_multiple`, `gradient_preset`, dan `antialiasing`. Data: `color.qml`, `gradient.qml`, `gradient-border.qml`, `gradient-multiple.qml`, `gradient-preset.qml`, `gradient-separate.qml`. **Membaca nama saja sudah memberi peta fitur**: gradien punya varian preset, banyak titik henti, terpisah, dan dengan garis tepi. Berkas data adalah contoh minimal yang siap dipakai; `gradient.qml` (dipangkas):
+
+```qml
+import QtQuick 2.0
+
+Rectangle {
+    function resetGradient() {
+        gradient = undefined
+    }
+
+    gradient: Gradient {
+        GradientStop { position: 0.0; color: "gray" }
+        GradientStop { position: 1.0; color: "white" }
+    }
+}
+```
+
+Selain contoh gradien, berkas ini juga petunjuk perilaku: cara mengosongkan gradien adalah menugaskan `undefined`, selaras dengan `RESET resetGradient` pada header `QQuickRectangle` yang kita baca di 14.5.2 **\[src\]**.
+
+**Studi B — `Button` (QML).** `tests/auto/quickcontrols2/controls/data/tst_button.qml` memuat 12 fungsi tes **\[uji\]**: `test_text`, `test_mouse`, `test_touch`, `test_multiTouch`, `test_keys`, `test_autoRepeat`, `test_baseline`, `test_checkable`, `test_highlighted`, `test_spacing`, `test_display_data`, dan `test_display`. Daftar nama itu adalah daftar perilaku yang wajib dimiliki sebuah `Button`. `test_touch` menuliskan juga **urutan sinyal** yang dijamin: saat ditekan, `pressedChanged`, `downChanged`, lalu `pressed`; saat dilepas di dalam tombol, `pressedChanged`, `downChanged`, `released`, lalu `clicked`; bila titik sentuh digeser keluar, `pressedChanged` dan `downChanged` menjadi salah, dan akhirnya `canceled` **\[src\]**.
+
+Urutan itu dapat dibuktikan pada Qt terpasang dengan tes pendek `tst_urutan_sinyal.qml`:
+
+```qml
+import QtQuick
+import QtTest
+import QtQuick.Templates as T
+
+TestCase {
+    id: testCase
+    name: "UrutanSinyal"
+    when: windowShown
+    width: 200; height: 100; visible: true
+
+    Component {
+        id: tombol
+        T.Button {
+            width: 80; height: 30
+            property var log: []
+            onPressedChanged: log.push("pressedChanged(" + pressed + ")")
+            onDownChanged: log.push("downChanged(" + down + ")")
+            onPressed: log.push("pressed")
+            onReleased: log.push("released")
+            onClicked: log.push("clicked")
+            onCanceled: log.push("canceled")
+        }
+    }
+
+    function test_urutan() {
+        var b = createTemporaryObject(tombol, testCase)
+        mousePress(b, 10, 10)
+        mouseRelease(b, 10, 10)
+        console.log("klik   :", JSON.stringify(b.log))
+
+        b.log = []
+        mousePress(b, 10, 10)
+        mouseMove(b, 300, 300)
+        mouseRelease(b, 300, 300)
+        console.log("keluar :", JSON.stringify(b.log))
+    }
+}
+```
+
+**Bedah:** `TestCase { when: windowShown ... visible: true }` — tes ini butuh jendela nyata; `when: windowShown` menunda tes sampai jendela tampil. `createTemporaryObject(tombol, testCase)` — membuat objek dari `Component` dan membersihkannya otomatis seusai tes. `mousePress`, `mouseMove`, `mouseRelease` — simulasi input pada item (koordinat relatif terhadap item). `log.push` — mencatat urutan, lalu `JSON.stringify` untuk dilihat.
+
+**Hasil uji \[uji, 6.4.2\]** (`qmltestrunner -input tst_urutan_sinyal.qml`, 3 `PASS`):
+
+```text
+klik   : ["pressedChanged(true)","downChanged(true)","pressed","pressedChanged(false)","downChanged(false)","released","clicked"]
+keluar : ["pressedChanged(true)","downChanged(true)","pressed","pressedChanged(false)","downChanged(false)","canceled"]
+```
+
+Cocok dengan kontrak yang tertulis di tes upstream: tes tertulis dan hasil jalan menyatakan hal yang sama, jadi aman dijadikan pegangan (di sini tampil juga mengapa `clicked` tidak terpancar bila lepas di luar tombol).
+
+**Menjalankan tes upstream terhadap Qt terpasang:**
+
+```bash
+cd ~/src/qtdeclarative-6.4.2/tests/auto
+ls quick | rg rectangle
+rg -o '^void tst_[a-zA-Z0-9]+::[a-zA-Z0-9_]+' quick/qquickrectangle/tst_qquickrectangle.cpp
+rg -o 'function test_[a-zA-Z0-9_]+' quickcontrols2/controls/data/tst_button.qml
+QT_QPA_PLATFORM=offscreen qmltestrunner -input quickcontrols2/controls/data/tst_button.qml
+```
+
+Hasil perintah terakhir **\[uji\]**: `Totals: 19 passed, 1 failed`. Satu kegagalan: `test_touch` pada baris 147 (`Compared values are not the same`, aktual `true`, diharapkan `false`), yaitu setelah titik sentuh digeser jauh keluar tombol, `pressed` seharusnya `false` tetapi `true`. Penyebabnya **tidak saya telusuri**; kandidatnya platform `offscreen` dan paket Ubuntu yang berbeda dari build CI Qt. Pelajarannya ada dua: tes upstream dapat dijalankan sebagai alat uji mandiri terhadap Qt yang terpasang, dan kegagalan di lingkungan Anda perlu ditelusuri dulu sebelum disebut bug, tetapi juga jangan diabaikan.
+
+**Opsi lain untuk memahami perilaku:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Membaca tes | Perilaku yang dijaga, lengkap dengan urutan | Tidak menjelaskan alasan | Pertanyaan «apa yang terjadi bila...» |
+| Menjalankan tes upstream | Bukti pada versi dan lingkungan Anda | Perlu source yang cocok dengan versi | Memastikan paket atau build Anda sehat |
+| Menulis tes sendiri | Mengunci perilaku yang Anda andalkan | Perlu dirawat | Setiap upgrade (12.3) |
+| Membaca dokumentasi | Janji resmi | Bisa tertinggal atau menyatakan «tidak terdefinisi» | Memutuskan apa yang boleh diandalkan |
+| Membaca source (14.5.2 sampai 14.5.4) | Mekanisme dan alasan | Memakan waktu | Setelah tes dan dokumentasi tidak cukup |
+
+**Praktik terbaik:**
+
+- Untuk pertanyaan «apa yang terjadi bila...», cari **tes** dulu, sebelum implementasi.
+- Baca **nama** fungsi tes sebagai daftar fitur dan perilaku.
+- Jadikan berkas `data/*.qml` titik awal contoh minimal untuk laporan bug: salin, perkecil, jalankan.
+- Jalankan tes terkait terhadap versi Qt Anda sebelum mempercayai hasilnya; catat platform dan versi.
+- Tulis tes kecil untuk perilaku yang Anda andalkan (seperti urutan sinyal di atas) dan jalankan pada tiap upgrade.
+- Anggap **ketiadaan tes** sebagai informasi: perilaku tanpa tes dan tanpa dokumentasi belum tentu dijamin.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Menganggap semua yang diperiksa tes adalah janji publik | Tes juga memeriksa detail internal dan regresi lama | Cocokkan dengan dokumentasi dan header publik |
+| Tes upstream gagal di mesin Anda | Platform, konfigurasi, atau paket distro berbeda dari CI Qt | Telusuri penyebabnya; coba platform lain; bandingkan dengan tag yang sama **\[uji\]** |
+| Menyimpulkan «tidak ada tes berarti tidak ada perilaku» | Pencarian terlalu sempit | `rg -l` dengan beberapa kata kunci di seluruh `tests/auto` |
+| Mencari tes Controls di `tests/auto/quick` | Controls punya folder sendiri | `tests/auto/quickcontrols2` **\[uji\]** |
+| Tes `TestCase` tidak berjalan | Menunggu jendela yang tak pernah tampil | `when: windowShown` dan `visible: true`; di CI pakai `QT_QPA_PLATFORM=offscreen` **\[uji\]** |
+
+**Referensi:** [Qt Test Overview](https://doc.qt.io/qt-6/qtest-overview.html) · [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html) · [qtdeclarative (mirror GitHub)](https://github.com/qt/qtdeclarative)
+
+---
+
+### 14.5.8 Dari membaca ke kontribusi — laporan bug, Gerrit, kebijakan commit *(ringkas)*
+
+*Membaca source membuat Anda bisa bertanya dengan tepat; kontribusi adalah bertanya kepada orang yang tepat, dengan bukti.*
+
+**Apa dan mengapa.** Kurikulum memuat butir kontribusi upstream, pelaporan bug, patch, dan code review. Bagian ini sengaja **ringkas**: tujuannya bukan membuat Anda mengirim patch hari ini, melainkan membuat laporan yang dapat ditindaklanjuti dan memahami jalur yang ditempuh sebuah perubahan. Jalur resmi di bawah berasal dari dokumentasi Qt **\[dok\]**; sandbox saya tidak menjangkau layanan Qt dan saya tidak mengirim apa pun, jadi alur Gerrit itu sendiri **\[belum diuji lokal\]**. Bagian yang bisa diuji secara lokal (pengumpul info lingkungan, contoh minimal, bentuk pesan commit) diuji.
+
+**Konsep dan filosofi.** Tiga tingkat kontribusi, dari ringan ke berat: **laporan** (bug dengan contoh minimal), **patch kecil** (perbaikan yang menyertakan tes), dan **fitur** (didiskusikan lebih dulu). Ketiganya membutuhkan hal yang sama: bukti yang bisa diulang, versi yang jelas, dan penjelasan **mengapa**, bukan hanya apa. Bahan-bahannya sudah Anda miliki dari subbagian sebelumnya: tag yang tepat (14.5.0), lokasi kode (14.5.2), jejak `gdb` dan log (14.5.6), tes (14.5.7), dan riwayat (14.5.5).
+
+**Jalur resmi \[dok\].** Ringkasan dari halaman kontribusi Qt:
+
+- Satu **akun Qt** dipakai untuk pelacak bug (JIRA, `bugreports.qt.io`, kunci proyek `QTBUG`) dan untuk Gerrit (`codereview.qt-project.org`).
+- Kode masuk lewat **Gerrit**: perubahan didorong ke cabang tujuan `refs/for/dev` (cabang pengembangan), bukan lewat mirror GitHub yang dipakai modul ini hanya untuk membaca.
+- **Commit Policy**: commit atomik; pesan deskriptif memakai templat dengan footer; ajukan terhadap `dev` lalu tambahkan footer `Pick-to:` untuk cabang stabil; baris `[ChangeLog]` mengikuti QUIP-17.
+- **Urutan footer**: `Fixes:`, `Task-number:`, dan `Pick-to:` lebih dulu, `Change-Id:` paling akhir.
+- Ada **perjanjian kontributor**; perubahan kecil dapat dilampirkan sebagai patch pada laporan bug; diskusi umum di milis `development@qt-project.org`.
+
+**Anatomi pesan commit Qt.** Bentuk nyata dari commit `4c61813534` (14.5.5), nama peninjau diganti:
+
+```text
+QtQuick: Provide RESET accessor for Rectangle.color
+
+The default color is specified to be white, which is not the
+default-constructed QColor. Provide a way to get the default color back
+after customizing the color.
+
+[ChangeLog][QtQuick] You can now reset the color of a Rectangle (for
+example by assigning undefined to the property in QML).
+
+Change-Id: I...
+Reviewed-by: <nama peninjau>
+```
+
+Dan kerangka untuk perbaikan yang Anda tulis sendiri (angka dan cabang contoh):
+
+```text
+Rectangle: <ringkasan satu baris, bentuk perintah>
+
+<Mengapa: apa yang salah, apa dampaknya, mengapa perbaikan ini benar.>
+
+Fixes: QTBUG-nnnnn
+Pick-to: 6.12 6.8
+Change-Id: I...
+```
+
+**Bedah:** baris pertama meringkas **perubahan**, bukan masalah; badan pesan menjelaskan **alasan**; `[ChangeLog][Modul]` hanya untuk perubahan yang terlihat pengguna dan kelak muncul di catatan rilis; `Fixes:` mengaitkan commit dengan laporan bug (itulah yang dicari `git log --grep='QTBUG-'` di 14.5.5); `Change-Id:` dibuat otomatis oleh hook Gerrit **\[belum diuji lokal\]**.
+
+**Laporan bug yang dapat ditindaklanjuti.** Daftar periksa:
+
+1. **Cari dulu** apakah sudah ada laporan (`QTBUG-`), dan apakah `git log --grep` menunjukkan perbaikan di versi yang lebih baru (14.5.5).
+2. **Judul spesifik**: komponen dan gejala.
+3. **Lingkungan persis**: versi Qt sampai patch, sistem, platform, backend render, style. Skrip di bawah mengumpulkannya.
+4. **Contoh minimal**: satu berkas QML yang dapat dijalankan dengan `qml`. Mulailah dari berkas `data/*.qml` tes upstream bila ada (14.5.7), lalu perkecil sampai bug hilang; yang terakhir Anda buang adalah petunjuknya.
+5. **Langkah, hasil diharapkan, hasil aktual**, ditambah log kategori yang relevan atau `bt` (14.5.6).
+6. **Isolasi**: apakah masih terjadi di rilis terbaru (`v6.12.1`), di style Basic, di backend lain?
+7. **Analisis (opsional)**: rujukan `berkas:fungsi @tag` dan hipotesis Anda.
+
+Skrip pengumpul lingkungan `info-lingkungan.sh`:
+
+```bash
+#!/usr/bin/env bash
+# Pemakaian: ./info-lingkungan.sh contoh.qml
+berkas="${1:-contoh.qml}"
+echo "== Qt";        qmake6 -query QT_VERSION 2>/dev/null || echo "qmake6 tidak ditemukan"
+echo "== Sistem";    ( . /etc/os-release && echo "$PRETTY_NAME" ); uname -srm
+echo "== Platform";  echo "XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-?}  QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-(bawaan)}"
+echo "== Backend render"; QSG_INFO=1 timeout 20 qml "$berkas" 2>&1 | grep -E 'qt\.(scenegraph|rhi)' | head -4
+echo "== Style Controls"; echo "QT_QUICK_CONTROLS_STYLE=${QT_QUICK_CONTROLS_STYLE:-(tidak diset)}"
+```
+
+Hasil **\[uji, sandbox\]**:
+
+```text
+== Qt
+6.4.2
+== Sistem
+Ubuntu 24.04.5 LTS
+Linux 6.18.44-fc-v5705 x86_64
+== Platform
+XDG_SESSION_TYPE=?  QT_QPA_PLATFORM=offscreen
+== Backend render
+qt.scenegraph.general: Loading backend software
+== Style Controls
+QT_QUICK_CONTROLS_STYLE=(tidak diset)
+```
+
+Sebagai pembanding cepat, `qml --version` mencetak `Qml Runtime 6.4.2` **\[uji\]**.
+
+Kerangka laporan:
+
+```text
+Judul: Rectangle: <gejala singkat> pada <kondisi>
+
+Lingkungan: (tempel keluaran info-lingkungan.sh)
+
+Contoh minimal (terlampir; jalankan dengan: qml contoh.qml):
+  <kode>
+
+Langkah: 1) ... 2) ...
+Diharapkan: ...
+Aktual: ...
+Juga terjadi pada: Qt <versi terbaru>? <ya, tidak, belum dicoba>; style Basic? <...>
+Analisis (opsional): <berkas:fungsi @tag> dan alasan Anda
+```
+
+**Memperbaiki sendiri (ringkas).** Urutannya sama dengan bekerja di proyek Anda sendiri: tulis tes yang **gagal** lebih dulu (gaya 14.5.7), baru perbaiki, lalu pastikan tes lulus; ubah sekecil mungkin; ikuti Commit Policy. Membangun dan menjalankan tes Qt sendiri (CMake pada repositori `qtdeclarative`) **\[belum diuji lokal\]**.
+
+**Opsi lain:**
+
+| Jalur | Cocok untuk | Catatan |
+| --- | --- | --- |
+| Laporan bug (`QTBUG`) | Perilaku yang menurut Anda salah dan dapat direproduksi | Wajib contoh minimal dan versi |
+| Patch kecil yang dilampirkan pada laporan | Perbaikan sepele | Disebut di panduan kontribusi **\[dok\]** |
+| Perubahan lewat Gerrit | Perbaikan dan fitur | Ikuti Commit Policy; perlu akun dan perjanjian kontributor |
+| Milis `development@qt-project.org` | Diskusi desain sebelum fitur besar | Bukan tempat laporan bug |
+| Forum komunitas | Pertanyaan pemakaian | Bukan jalur untuk bug yang sudah terbukti |
+
+**Praktik terbaik:**
+
+- Satu laporan untuk satu masalah; contoh minimal selalu menyertai.
+- Sebut versi, platform, dan backend render; jalur kode berbeda antara software dan RHI (14.5.6).
+- Periksa dokumentasi dulu: perilaku yang dinyatakan «tidak terdefinisi» (mis. urutan `Component.onCompleted`) bukan bug **\[dok\]**.
+- Pesan commit menjelaskan **mengapa**; patch kecil, atomik, dengan tes.
+- Tanggapi komentar peninjau dengan memperbarui perubahan yang sama, bukan membuka yang baru **\[belum diuji lokal\]**.
+- Hormati lisensi: kontribusi kode tunduk pada ketentuan Qt (lihat `LICENSES`, 14.5.2).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Laporan tanpa contoh minimal | Hanya mendeskripsikan, tidak membuktikan | Berkas QML mandiri yang dapat dijalankan |
+| Melaporkan di versi lama tanpa memeriksa yang terbaru | Bug mungkin sudah diperbaiki | `git log --grep` dan uji di rilis terbaru (14.5.5) |
+| Menyebut perilaku tak terdefinisi sebagai bug | Dokumentasi menyatakannya tak terdefinisi | Baca dokumentasi dulu (14.5.4) |
+| Mencoba mengajukan perubahan lewat mirror GitHub | Jalur yang didokumentasikan adalah Gerrit | Ikuti panduan kontribusi |
+| Pesan commit hanya «fix bug» | Tidak menjelaskan mengapa | Ikuti Commit Policy; jelaskan alasan dan dampak |
+| Menulis `Change-Id` sendiri | Dibuat oleh hook Gerrit | Pasang hook dari Gerrit **\[belum diuji lokal\]** |
+
+**Referensi:** [Qt Contribution Guidelines](https://wiki.qt.io/Qt-Contribution-Guidelines) · [Commit Policy](https://wiki.qt.io/Commit_Policy) · [Gerrit Introduction](https://wiki.qt.io/Gerrit_Introduction) · [Things To Look Out For In Reviews](https://wiki.qt.io/TTLOFIR) · [Qt Bug Tracker](https://bugreports.qt.io/)
+
+---
+
+### 14.5.9 Peta keputusan membaca source *(TAMBAHAN)*
+
+*Peta yang baik menjawab «mulai dari mana?», bukan «apa saja yang ada?».*
+
+**Apa dan mengapa.** Sembilan subbagian sebelumnya adalah alat; yang sering hilang adalah **urutan memakainya**. Peta di bawah merangkum, per jenis pertanyaan, titik awal, langkah berikutnya, alat pembuktian, dan subbagian tempat teknik itu dibahas. Gunakan sebagai daftar periksa saat Anda menatap perilaku Qt yang membingungkan dan belum tahu harus mulai dari mana.
+
+**Peta keputusan:**
+
+| Pertanyaan Anda | Mulai dari | Lanjut ke | Bukti dan alat | Lihat |
+| --- | --- | --- | --- | --- |
+| «Bagaimana perilaku X pada versi **saya**?» | Tentukan versi dan tag (`pacman -Q`) | Klon `--depth 1 --branch v<ver>` | `rg`, `git grep` pada tag itu | 14.5.0, 14.5.1 |
+| «Di mana kelas atau tipe X?» | Nama QML: cari `QML_NAMED_ELEMENT(X)` | Header `_p.h`, lalu `.cpp` | `rg -n 'class .*\bX\b *:' src` | 14.5.1 |
+| «Bagaimana X digambar?» | `X::updatePaintNode` | Pabrik konteks, node, material | `gdb` pada fungsi itu, lalu `bt` | 14.5.2, 14.5.6 |
+| «Mengapa kontrol tampil atau bertingkah begini?» | `Button.qml` style dan kelas template | Urutan pemilihan style | `QT_LOGGING_RULES="qt.quick.controls.*=true"`, program penyelidik | 14.5.3 |
+| «Mengapa modul atau plugin tidak ditemukan?» | `QML_IMPORT_TRACE=1`, `QT_DEBUG_PLUGINS=1` | `qqmlimport.cpp`, `qpluginloader.cpp` | `strace -f -e trace=openat` | 14.5.4, 14.5.6 |
+| «Mengapa urutannya begini?» | Program QML kecil dan variasinya | Source tempat urutan ditentukan | `gdb` pada fungsi yang diekspor | 14.5.4 |
+| «Dari mana peringatan ini?» | `QT_FATAL_WARNINGS=1` di bawah `gdb` | Tumpukan panggilan | `bt` | 14.5.6 |
+| «Aman upgrade? Sejak kapan fitur ini ada?» | Header (`REVISION`), halaman What’s New | `git log -S`, `git tag --contains` | Kompilasi dengan `QT_DISABLE_DEPRECATED_BEFORE` | 14.5.5 |
+| «Apa yang sebenarnya dijamin?» | Dokumentasi | Tes upstream | `qmltestrunner -input tst_...qml` | 14.5.7 |
+| «Ini bug atau perilaku yang diharapkan?» | Dokumentasi dan tes | Contoh minimal, rilis terbaru | `info-lingkungan.sh`, laporan bug | 14.5.7, 14.5.8 |
+
+**Cara memakainya.** Tiga langkah yang berlaku untuk semua baris:
+
+1. **Nyatakan hipotesis** dalam satu kalimat sebelum membuka source («saya kira anak selesai lebih dulu daripada induk»).
+2. **Uji dulu, baca kemudian**: program kecil yang memperlihatkan perilaku dalam hitungan menit; variasikan satu hal per percobaan.
+3. **Buktikan, lalu catat**: log, `gdb`, atau tes yang mengonfirmasi mekanisme; tulis sebagai `berkas:fungsi @tag` beserta hasil keluarannya.
+
+**Kapan berhenti membaca.** Berhenti bila (a) hipotesis sudah terbukti oleh keluaran, (b) dokumentasi menyatakan perilakunya tidak terdefinisi (maka Anda tidak boleh bergantung padanya), atau (c) jalur masuk ke kode yang tidak diekspor dan Anda belum punya simbol debug (kembali ke 14.5.6). Tanda Anda tersesat: membaca lebih dari setengah jam tanpa hipotesis yang bisa diuji, atau membaca kode yang tidak dilalui program kecil Anda.
+
+**Praktik terbaik:**
+
+- Cetak peta ini di sebelah layar; pilih **satu baris**, jangan lompat antarbaris.
+- Simpan folder lab dan skrip uji per pertanyaan; pertanyaan yang sama kerap muncul lagi pada versi berikutnya.
+- Ulangi bukti pada versi Qt baru sebelum menyatakan perilaku «masih sama».
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Membaca tanpa hipotesis | Belum ada pertanyaan yang bisa dijawab | Tulis satu kalimat dan satu uji kecil lebih dulu |
+| Menyimpulkan dari satu versi | Detail berubah antarversi | Bandingkan dua tag (14.5.2) |
+| Berhenti di «sudah baca kodenya» | Tanpa bukti yang dijalankan | Konfirmasi dengan log, `gdb`, atau tes |
+| Menggantungkan aplikasi pada perilaku yang hanya teramati | Tidak ada janji dokumentasi atau tes | Periksa janji lebih dulu (14.5.5, 14.5.7) |
+
+---
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| Tag (git) | Penanda versi rilis di repositori (mis. `v6.4.2`); menentukan source yang cocok dengan Qt terpasang |
+| Cabang `dev` | Cabang pengembangan Qt; selalu di depan versi rilis |
+| Modul Qt (repositori) | Satu repositori git, mis. `qtbase`, `qtdeclarative` |
+| Header publik | Header tanpa `_p`; ikut terpasang dan berada di bawah janji kompatibilitas |
+| Header `_p.h` | Header privat; tidak berjanji apa pun, dapat berubah atau dihapus |
+| Header `_p_p.h` | Header privat implementasi; berisi kelas `...Private` (d-pointer) |
+| d-pointer | Pola menaruh data anggota di kelas privat agar tata letak kelas publik tak berubah (`Q_DECLARE_PRIVATE`, `Q_D`) |
+| Template (Controls) | Kelas C++ perilaku kontrol di `QtQuick.Templates`, tanpa tampilan |
+| Style (Controls) | Berkas QML yang memasang tampilan di atas template |
+| Style cadangan (fallback) | Style bagi tipe yang tidak disediakan style utama; bawaannya Basic |
+| `QML_NAMED_ELEMENT` | Makro yang mendaftarkan kelas C++ ke QML dengan nama tertentu |
+| Revisi (`REVISION`, `Q_REVISION`, `QML_ADDED_IN_VERSION`) | Penanda versi pertama sebuah anggota API QML |
+| Deprecation | API ditandai usang dengan pesan; dihilangkan dari header dengan `QT_DISABLE_DEPRECATED_BEFORE` atau `..._UP_TO` |
+| Tes BIC | Tes yang membandingkan tata letak kelas dan tabel virtual antarrilis untuk menjaga kompatibilitas biner |
+| Kategori log | Nama kelompok pesan log (`qt.quick.controls.style`) yang dinyalakan lewat `QT_LOGGING_RULES` |
+| Pickaxe (`git log -S`) | Mencari commit yang menambah atau menghapus kemunculan sebuah teks |
+| `git tag --contains` | Mendaftar tag yang memuat sebuah commit; cara mencari rilis pertama |
+| Fungsi yang diekspor | Fungsi bernama di tabel simbol dinamis; dapat dipasangi breakpoint tanpa debug info |
+| debuginfod | Layanan yang menyajikan simbol debug menurut build-id; `gdb` mengunduhnya lewat `DEBUGINFOD_URLS` |
+| `QT_FATAL_WARNINGS` | Variabel lingkungan yang mengubah setiap peringatan Qt menjadi abort |
+| LIFO | Masuk terakhir, keluar pertama; sifat daftar objek attached `Component` (14.5.4) |
+| Perilaku teramati dan kontrak | Yang kebetulan terjadi pada satu versi, dibedakan dari yang dijanjikan dokumentasi atau dijaga tes |
+
+### Latihan 15 menit (dari kurikulum)
+
+**Tugas.** Pilih satu perilaku Qt yang membingungkan (misalnya urutan `Component.onCompleted`), telusuri implementasinya di `qtdeclarative`, dan tulis catatan dua halaman lengkap dengan potongan kode dan rujukan.
+
+**Contoh jawaban (catatan penelusuran) untuk urutan `Component.onCompleted`:**
+
+```markdown
+# Urutan Component.onCompleted pada Qt 6.4.2
+
+**Pertanyaan.** Dalam urutan apa handler `Component.onCompleted` berjalan pada pohon objek?
+
+**Versi.** Qt 6.4.2 (Ubuntu 24.04), source `qtdeclarative` tag `v6.4.2`, backend software, platform offscreen.
+
+**Hipotesis.** Anak selesai lebih dulu daripada induk (inisialisasi dari bawah ke atas).
+
+**Uji.** `urutan/Urutan.qml` (akar, a dengan a.1 dan a.2, b dengan b.1) menghasilkan:
+akar, b, b.1, a, a.2, a.1. Variasi: memindahkan `Component.onCompleted` ke akhir tidak mengubah hasil;
+saudara x, akar, y, z menghasilkan akar, z, y, x.
+**Hipotesis ditolak**: induk lebih dulu, lalu anak dari yang terakhir dideklarasikan ke yang pertama.
+
+**Mekanisme (source).**
+- `qqmlcomponentattached_p.h:insertIntoList @v6.4.2` (baris 40): sisip di kepala daftar.
+- `qqmlcomponent.cpp:QQmlComponent::qmlAttachedProperties @v6.4.2` (baris 1142): membuat objek attached
+  dan menyisipkannya.
+- `qqmlobjectcreator.cpp:QQmlObjectCreator::finalize @v6.4.2` (baris 1361; loop 1447-1455): mengambil dari
+  kepala dan memancarkan `completed()`. Jadi LIFO.
+- `qqmlirbuilder.cpp @v6.4.2` (baris 1690-1694): tabel binding ditulis per kelompok (nilai termasuk objek
+  anak, lalu sinyal, lalu properti attached). Jadi anak dibuat sebelum objek attached induk.
+
+**Bukti.** `gdb` pada `QQmlComponent::qmlAttachedProperties`: alamat c1, c2, akar dalam urutan itu;
+selesai: akar, c2, c1.
+
+**Batas.** Dokumentasi menyatakan urutan tidak terdefinisi; pencarian `completed.*order` di `tests/auto/qml`
+kosong. Jangan bergantung padanya.
+
+**Belum diperiksa.** Perilaku pada 6.12 (struktur kode sama, uji belum dijalankan).
+```
+
+**Kebiasaan penelusuran yang lemah dan perbaikannya:**
+
+| Kebiasaan lemah | Perbaikan |
+| --- | --- |
+| Rujukan hanya berupa nomor baris | `berkas:fungsi @tag`; nomor baris sebagai pelengkap |
+| Kesimpulan tanpa keluaran | Sertakan keluaran uji, log, atau `bt` |
+| Versi, platform, dan backend tidak disebut | Tulis tag, platform, dan backend render |
+| Perilaku teramati ditulis seolah janji | Pisahkan «teramati» dari «dijanjikan» |
+| Tidak mencatat yang belum diperiksa | Bagian «Belum diperiksa» di setiap catatan |
+
+**Tantangan opsional:** ulangi penelusuran urutan `Component.onCompleted` pada tag `v6.12.1`. Jalankan `Urutan.qml` dan berkas perintah `gdb` pada Qt 6.12, bandingkan hasilnya dengan catatan di atas, dan perbarui bagian «Belum diperiksa».
+
+### Cek pemahaman, dengan jawaban
+
+1. **Mengapa tes di repositori Qt berguna sebagai dokumentasi?** Karena tes dijalankan pada setiap perubahan, sehingga tidak bisa diam-diam tertinggal dari kode. Nama fungsi tes menjadi daftar perilaku; berkas `data/*.qml` menjadi contoh minimal; dan tes bisa menuliskan hal yang tak ada di dokumen, seperti urutan sinyal `Button` (`pressedChanged`, `downChanged`, `pressed`, ...). Tes juga dapat dijalankan terhadap Qt Anda: `tst_button.qml` menghasilkan 19 lulus dan 1 gagal pada 6.4.2 **\[uji\]**. Batasnya: tes tidak menjelaskan **mengapa**, ikut memeriksa detail internal, dan ketiadaan tes berarti sebuah perilaku belum tentu dijamin.
+2. **Mengapa harus membaca tag yang sama dengan Qt terpasang, dan mengapa `rg -n 'class QQuickRectangle' src/quick` gagal menemukan deklarasinya?** Fungsi yang sama bergeser dari baris 526 (63 baris) ke baris 774 (92 baris) antara 6.4.2 dan 6.12.1, folder berganti nama, dan cabang `dev` selalu di depan **\[uji\]**. Pola longgar cocok dengan `QQuickRectanglePrivate`, deklarasi maju, dan `friend`; pola `class .*\bQQuickRectangle\b *:` menemukan deklarasi sebenarnya (`qquickrectangle_p.h:128`).
+3. **Mengapa `Button` dikatakan dua lapis, dan apa isi tiap lapis?** Template C++ (`QQuickButton` dan induknya) menyimpan perilaku: `down`, `pressed`, `checked`, klik, fokus, aktivasi tombol lewat petunjuk tema platform. Style QML (`Button.qml`) memasang `background` dan `contentItem`. `T.Button` tanpa style berperilaku penuh tetapi `background` dan `contentItem`-nya `null` dan ukuran implisitnya 0 kali 0 **\[uji\]**.
+4. **Mengapa Anda melihat style Fusion di Linux padahal tidak mengatur apa pun?** Bawaan platform dibaca terakhir di `qquickstyle.cpp`: macOS memakai `macOS`, Windows `Windows`, Android `Material`, Linux `Fusion`, selainnya `Basic` **\[src, uji\]**. Ubah lewat `QQuickStyle::setStyle`, argumen `-style`, `QT_QUICK_CONTROLS_STYLE`, atau `qtquickcontrols2.conf`.
+5. **Apakah aman mengandalkan urutan `Component.onCompleted` yang Anda amati?** Tidak. Dokumentasi menyatakannya tidak terdefinisi **\[dok\]**, tes upstream tidak mengujinya, dan mekanismenya (daftar LIFO ditambah urutan kelompok binding) adalah detail implementasi **\[src\]**. Satu titik inisialisasi di akar, sinyal, atau binding lebih aman.
+6. **Bagaimana mengetahui sejak versi berapa sebuah properti ada?** Lihat `QML_ADDED_IN_VERSION` atau `REVISION` di header, tanda «since» di dokumentasi, lalu pastikan dengan riwayat: `git log -S'teks'` menemukan commit pertama, `git tag --contains` menemukan rilis pertama. Contoh: `Gradient.orientation` dari commit `9506f274fa`, `REVISION(2, 12)`, Qt 5.12 **\[uji\]**.
+7. **Bagaimana menyiapkan upgrade Qt dengan makro deprecation?** Bangun dengan `QT_DISABLE_DEPRECATED_BEFORE` bernilai versi tujuan (atau `QT_DISABLE_DEPRECATED_UP_TO` pada Qt baru). API usang yang dihilangkan menjadi galat kompilasi (contoh `QQmlEngine::importPlugin` pada 6.4), yang harus Anda perbaiki sebelum upgrade; lalu jalankan tes **\[uji\]**.
+8. **Kapan `gdb` tanpa simbol cukup, dan kapan perlu debuginfod?** Cukup bila fungsi yang dituju diekspor dan Anda hanya butuh urutan panggilan (`bt` dengan nama fungsi). Perlu simbol bila Anda ingin berkas dan baris, argumen, variabel lokal, atau frame yang tampil sebagai `???`. Di Arch, `DEBUGINFOD_URLS` biasanya sudah terisi **\[dok\]**.
+
+### Jembatan ke modul berikutnya
+
+- **14.6:** menambah fitur pada proyek asing. Teknik yang baru Anda pelajari (peta repositori, `rg`, tes sebagai dokumentasi, log, dan `gdb`) dipakai pada kode orang lain yang tidak punya dokumentasi, ditambah disiplin «ubah sekecil mungkin dan buktikan».
+- **14.7:** peta keputusan modul Qt. Pertanyaan «modul mana untuk kebutuhan apa?» dijawab dengan peta repositori di 14.5.1 sebagai dasarnya.
+
+### Catatan versi
+
+| Hal | Keterangan | Sumber |
+| --- | --- | --- |
+| Folder `quickcontrols2`, `quicktemplates2` | Menjadi `quickcontrols`, `quicktemplates` pada 6.12.1; style baru `fluentwinui3` dan `native` | **\[uji, src\]** |
+| Style bawaan di Linux | `Fusion` pada 6.4.2 dan 6.12.1 | **\[uji, src\]** |
+| `QT_DISABLE_DEPRECATED_BEFORE` | Satu-satunya pada 6.4.2; 6.12.1 memakai `QT_DISABLE_DEPRECATED_UP_TO` dan menerima nama lama sebagai alias | **\[src\]** |
+| `AbstractButton.click()` | Tidak ada di 6.4.2; `Q_REVISION(6, 8)` di 6.12.1 | **\[uji, src\]** |
+| `Rectangle.color` dapat di-reset | Tidak ada di 6.4.2; ada sejak tag `v6.12.0-beta1` | **\[src, uji\]** |
+| Radius per sudut (`topLeftRadius`, dst.) | `REVISION(6, 7)` pada 6.12.1 | **\[src\]** |
+| Makro ekspor `QQuickRectangle` | `Q_QUICK_PRIVATE_EXPORT` (6.4.2) menjadi `Q_QUICK_EXPORT` (6.12.1) | **\[src\]** |
+| Urutan `Component.onCompleted` | Tidak terdefinisi menurut dokumentasi; perilaku diuji pada 6.4.2; struktur kode 6.12.1 sama, uji belum dijalankan | **\[uji, src, dok\]** |
+| `dist/changes-*` | Berhenti di `changes-6.0.0` pada 6.4.2 dan 6.12.1 | **\[uji\]** |
+| Dukungan versi | Qt 6.4 di luar dukungan standar; 6.12 sampai 30 September 2031 | **\[dok\]** |
+| Sesi `gdb` dengan debuginfod Arch | Tidak dapat dijangkau dari sandbox | **\[belum diuji lokal\]** |
+| Seluruh uji | Qt 6.4.2, Ubuntu 24.04, offscreen dan software; `tst_button.qml` upstream: 19 lulus, 1 gagal | **\[uji\]** |
+
+### Referensi utama modul
+
+[Qt Releases](https://doc.qt.io/qt-6/qt-releases.html) · [What’s New in Qt 6.12](https://doc.qt.io/qt-6/whatsnew612.html) · [New Classes and Functions in Qt 6.12](https://doc.qt.io/qt-6/newclasses612.html) · [Component QML Type](https://doc.qt.io/qt-6/qml-qtqml-component.html) · [QML Import Statements](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [QLoggingCategory](https://doc.qt.io/qt-6/qloggingcategory.html) · [Customizing Qt Quick Controls](https://doc.qt.io/qt-6/qtquickcontrols-customize.html) · [Qt Test Overview](https://doc.qt.io/qt-6/qtest-overview.html) · [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html) · [Qt Contribution Guidelines](https://wiki.qt.io/Qt-Contribution-Guidelines) · [Commit Policy](https://wiki.qt.io/Commit_Policy) · [Debuginfod (Arch Wiki)](https://wiki.archlinux.org/title/Debuginfod)
+
+---
+
+*Anda kini dapat membuka kotak hitam Qt: menemukan kodenya, membuktikan perilakunya, dan tahu apa yang boleh Anda andalkan. Terus berevolusi.*
+
+## Modul 14.6 — Menambah Fitur pada Proyek Asing
+
+**Cara verifikasi modul ini.** Saya membuat «proyek asing» bernama `Catatan` di repositori git terpisah, seolah ditulis orang lain: aplikasi Qt Quick kecil dengan model C++ (`NoteModel`, ber-`QML_ELEMENT`), komponen `NoteCard`, singleton `Theme`, dan satu berkas tes Qt Quick Test. Pada proyek itu saya menjalankan seluruh metodologi kurikulum untuk fitur nyata «opsi tema gelap lewat `--gelap`»: membangun dan menjalankan, memetakan, menelusuri impor, mencari titik ekstensi, menjalankan `Main.qml` **asli** secara terisolasi dengan model tiruan, menulis tes lebih dulu (merah), menerapkan patch (hijau), memeriksa lint dan format, lalu mengemas dengan `git format-patch` dan menerapkannya ke klon bersih dengan `git am`. Sebagai pembanding dunia nyata, saya memetakan Quickshell (mirror `quickshell-mirror/quickshell`, cabang `0.2`, versi 0.2.1) tanpa membangunnya. Semua pada Qt 6.4.2, Ubuntu 24.04, `QT_QPA_PLATFORM=offscreen`, `QT_QUICK_BACKEND=software`. Label sama: **\[uji\]**, **\[dok\]**, **\[belum diuji lokal\]**, dan **\[src\]** untuk fakta yang saya baca langsung dari berkas source tanpa menjalankannya.
+
+### Daftar isi modul
+
+1. **14.6.0** Lab: proyek asing `Catatan`, perkakas, baseline *(TAMBAHAN)*
+2. **14.6.1** Menjalankan dan mereproduksi
+3. **14.6.2** Memetakan arsitektur
+4. **14.6.3** Menelusuri dengan log dan `QML_IMPORT_TRACE`
+5. **14.6.4** Menemukan titik ekstensi
+6. **14.6.5** Contoh minimal terisolasi
+7. **14.6.6** Patch kecil dan terfokus
+8. **14.6.7** Tes untuk fitur baru
+9. **14.6.8** Dokumentasi dan review
+10. **14.6.9** Studi kasus nyata: memetakan Quickshell *(TAMBAHAN)*
+11. **Penutup**: terminologi, latihan, cek pemahaman, jembatan, catatan versi, referensi
+
+### Audit singkat sebelum memulai
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Sumber kurikulum | Bagian yang saya baca adalah entri Edisi Revisi «Modul 14.6 — Metodologi menambah fitur pada proyek orang lain (baru)»: delapan butir, contoh minimal, templat catatan investigasi, kesalahan umum, latihan, dan cek pemahaman. Saya menambahkan semua janji kepada 14.6 dari modul 14.1 sampai 14.5 di dokumen ini. README.md terbaru tidak terlampir di percakapan ini (sama seperti 14.5) | Lingkup mengikuti delapan butir itu. Bila teks 14.6 Anda berbeda, kirim bagiannya dan saya selaraskan |
+| 2 | Contoh minimal, `grep -rn` untuk `ApplicationWindow` atau `Window {`, dipotong `head` | `grep -r` menelusuri semua folder termasuk `build/`: pada proyek lab hasilnya ganda, salinan hasil build `./build/Catatan/qml/Main.qml:5` di samping `./qml/Main.qml:5` **\[uji\]**; `head` juga memotong hasil (14.5.1) | `rg` dengan glob `*.qml` dan path `.` mengikuti `.gitignore` dan hanya menemukan `./qml/Main.qml:5` **\[uji\]**; atau `git grep` (hanya berkas terlacak) |
+| 3 | Contoh minimal, `QML_IMPORT_TRACE=1 ./build/app` dipotong `head -30` | `./build/app` hanya contoh nama biner (di lab: `./build/catatan`). Pipa ke `head -30` menghentikan aplikasi dengan SIGPIPE (kode keluar 141) setelah 30 baris, sebelum kode yang Anda selidiki sempat berjalan; jejak penuh di lab 85 baris **\[uji\]** | Arahkan keluaran ke berkas dengan `timeout` (14.6.3) |
+| 4 | Semua perintah `rg` | Pada skrip, pipa, atau CI tanpa TTY, `rg pola` **tanpa path** membaca stdin dan tidak mencari di folder: keluarannya kosong **\[uji\]** | Selalu beri path (`.`) pada perintah yang akan dipakai di skrip |
+| 5 | Contoh minimal, `git log --oneline --follow -- qml/Main.qml` | Baik: menunjukkan kapan titik masuk berubah; di lab, dua commit setelah patch **\[uji\]** | Dipertahankan; tambahkan `git log -p -n 3` untuk melihat isinya |
+| 6 | Latihan, «patch yang rapi» | «Rapi» tidak didefinisikan | Didefinisikan di 14.6.6 dan 14.6.8: kecil, atomik, peringatan lint tidak bertambah, format mengikuti gaya setempat, bisa diterapkan bersih lewat `git am`, tes lama dan baru hijau **\[uji\]** |
+| 7 | Daftar isi, urutan butir 6 dan 7 | «Patch» tertulis sebelum «Tes», padahal urutan kerja yang disarankan adalah tes lebih dulu | Susunan modul tetap mengikuti kurikulum; praktiknya tes ditulis merah dulu, baru patch (14.6.7) |
+| 8 | Cek pemahaman «mengapa contoh minimal terisolasi lebih cepat?» | Jawabannya sebaiknya berangka | Di Penutup: `Main.qml` asli terisolasi berjalan dalam 0,07 sampai 0,08 detik, bangun ulang aplikasi 2,4 sampai 4,0 detik **\[uji\]** |
+
+### Pembaruan daftar kurikulum Modul 14.6 (TAMBAHAN)
+
+```text
+14.6.0 Lab: proyek asing Catatan, perkakas, baseline (baru) · 14.6.1 Menjalankan dan mereproduksi · 14.6.2 Memetakan arsitektur (titik masuk main.cpp dan Main.qml) · 14.6.3 Menelusuri dengan log dan QML_IMPORT_TRACE · 14.6.4 Menemukan titik ekstensi (dari yang paling tidak invasif) · 14.6.5 Contoh minimal terisolasi (qml runner, model tiruan) · 14.6.6 Patch kecil dan terfokus · 14.6.7 Tes untuk fitur baru (merah, lalu hijau) · 14.6.8 Dokumentasi dan review (catatan investigasi, pesan commit, format-patch) · 14.6.9 Studi kasus nyata: memetakan Quickshell (baru)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Modul ini mengajarkan alur kerja sistematis untuk memahami proyek QML dan Qt yang tidak Anda tulis, lalu menambahkan fitur tanpa merusaknya. Ia menyatukan modul-modul sebelumnya: 14.1 (`QML_EXTENDED` dan `QML_FOREIGN` sebagai alat «operasi sekecil mungkin»), 14.2 (item kustom ditambahkan dengan perubahan minimal), 14.3 (mengenali jalur ekstensi yang sudah ada sebelum menambah mekanisme baru), 14.4 (membaca snapshot API dan titik ekstensi pustaka UI), dan 14.5 (membaca source dan membuktikan). Keluarannya bukan hanya fitur yang berjalan, melainkan **perubahan yang bisa diterima pemilik proyek**.
+
+### Konsep kunci dan filosofi
+
+Jangan mulai dari mengubah kode. Mulailah dari **memahami, menjalankan, dan memetakan**, lalu cari **titik ekstensi** yang membuat fitur dapat ditambah dengan perubahan sekecil mungkin. Alurnya:
+
+```text
+ FITUR YANG DIMINTA   («tambahkan opsi tema gelap»)
+      |
+      v
+ 1 JALANKAN           bangun, jalankan, tes lama hijau             -> baseline yang dipercaya
+ 2 PETAKAN            titik masuk, modul, siapa memakai apa        -> peta
+ 3 TELUSURI           log, QML_IMPORT_TRACE                         -> alur nyata
+ 4 CARI TITIK EKSTENSI  dari yang paling tidak invasif              -> rencana
+ 5 ISOLASI            contoh minimal dengan tiruan                  -> putaran kerja cepat
+ 6 TES DULU, LALU PATCH merah -> hijau                              -> perubahan terbukti   (14.6.7, 14.6.6)
+ 7 DOKUMENTASI, REVIEW  catatan, pesan commit, patch bersih         -> bisa diterima        (14.6.8)
+```
+
+Tiga janji kepada pemilik proyek: **jangan merusak yang ada** (tes lama tetap hijau), **jangan menambah beban** (peringatan lint tidak bertambah, format mengikuti gaya setempat, tanpa perubahan di luar tujuan), dan **jangan menyisakan teka-teki** (catatan investigasi, tes, dan pesan commit yang menjelaskan **mengapa**). Prinsip *batas yang jelas, pemeriksaan otomatis, dan tidak ada keadaan tersembunyi* dari modul sebelumnya tetap berlaku: di proyek asing, «pemeriksaan otomatis» adalah tes dan lint yang sudah ada.
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Prasyarat | 14.1 | `QML_EXTENDED`, `QML_FOREIGN`, dan alur keputusan: alat untuk menambah kemampuan tanpa mengubah kode orang lain |
+| Prasyarat | 14.2, 14.4 | Item kustom dan pustaka UI yang ditambahkan dengan perubahan minimal; membaca snapshot API |
+| Prasyarat | 14.3 | Plugin, modul, dan jalur impor: mengenali yang sudah ada sebelum menambah yang baru |
+| Prasyarat | 14.5 | Teknik membaca, membuktikan, dan melaporkan; tes sebagai dokumentasi |
+| Pendukung | 12.1, 12.3 | Debugging QML dan Qt Quick Test |
+| Pendukung | 13.4 | Git, commit, dan rilis |
+| Penerus | 14.7 | Peta keputusan modul Qt: mengambil keputusan setelah Anda mengenal cara proyek nyata disusun |
+
+---
+
+### 14.6.0 Lab: proyek asing Catatan, perkakas, baseline *(TAMBAHAN)*
+
+*Proyek asing yang Anda karang sendiri adalah satu-satunya yang dapat diperiksa sampai ke dasar.*
+
+**Apa dan mengapa.** Metodologi menambah fitur hanya bisa dilatih pada kode yang bukan milik Anda. Agar setiap langkah **dapat dibuktikan**, saya membuat satu proyek kecil dan memperlakukannya seolah ditulis orang lain: ia punya repositori git sendiri, tes sendiri, dan titik masuk sendiri. Setiap subbagian berikutnya memakainya; 14.6.9 lalu menerapkan cara memetakan yang sama pada proyek nyata (Quickshell).
+
+```text
+proyek-asing/
++-- catatan/                    repositori git «asing»; baseline = commit «Rilis awal Catatan»
+|   +-- CMakeLists.txt (20)  main.cpp (13)  .gitignore (1)
+|   +-- src/notemodel.h (30)  src/notemodel.cpp (42)       model C++ ber-QML_ELEMENT
+|   +-- qml/Main.qml (28)  NoteCard.qml (42)  Theme.qml (10)
+|   '-- tests/tst_notecard.qml (28)  tests/Catatan/qmldir (3)
+'-- isolasi/                    ruang kerja kita, DI LUAR repositori (14.6.5)
+    '-- Catatan/qmldir  Catatan/NoteModel.qml  jalankan.qml
+```
+
+Sembilan berkas terlacak, total 217 baris **\[uji\]**. Berkasnya, lengkap supaya Anda dapat membangunnya sendiri:
+
+`CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.21)
+project(catatan LANGUAGES CXX)
+
+find_package(Qt6 REQUIRED COMPONENTS Quick)
+qt_standard_project_setup()
+set(CMAKE_CXX_STANDARD 17)
+
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_executable(catatan main.cpp)
+
+qt_add_qml_module(catatan
+    URI Catatan
+    VERSION 1.0
+    QML_FILES qml/Main.qml qml/NoteCard.qml qml/Theme.qml
+    SOURCES src/notemodel.h src/notemodel.cpp
+)
+
+target_include_directories(catatan PRIVATE src)
+target_link_libraries(catatan PRIVATE Qt6::Quick)
+```
+
+`main.cpp`:
+
+```cpp
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QUrl>
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
+                     &app, []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
+    engine.load(QUrl(QStringLiteral("qrc:/Catatan/qml/Main.qml")));
+    return app.exec();
+}
+```
+
+`src/notemodel.h` dan `src/notemodel.cpp`:
+
+```cpp
+#pragma once
+
+#include <QAbstractListModel>
+#include <QList>
+#include <QtQml/qqmlregistration.h>
+
+class NoteModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+
+public:
+    enum Roles { TitleRole = Qt::UserRole + 1, BodyRole, DoneRole };
+
+    explicit NoteModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    Q_INVOKABLE void toggleDone(int row);
+
+private:
+    struct Note {
+        QString title;
+        QString body;
+        bool done;
+    };
+    QList<Note> m_notes;
+};
+```
+
+```cpp
+#include "notemodel.h"
+
+NoteModel::NoteModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+    m_notes = {
+        { QStringLiteral("Belanja"),  QStringLiteral("Beli kopi dan roti"),          false },
+        { QStringLiteral("Laporan"),  QStringLiteral("Selesaikan laporan mingguan"), true },
+        { QStringLiteral("Olahraga"), QStringLiteral("Lari pagi 30 menit"),          false },
+    };
+}
+
+int NoteModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_notes.size());
+}
+
+QVariant NoteModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_notes.size())
+        return {};
+    const Note &n = m_notes.at(index.row());
+    switch (role) {
+    case TitleRole: return n.title;
+    case BodyRole:  return n.body;
+    case DoneRole:  return n.done;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> NoteModel::roleNames() const
+{
+    return { { TitleRole, "title" }, { BodyRole, "body" }, { DoneRole, "done" } };
+}
+
+void NoteModel::toggleDone(int row)
+{
+    if (row < 0 || row >= m_notes.size())
+        return;
+    m_notes[row].done = !m_notes[row].done;
+    emit dataChanged(index(row), index(row), { DoneRole });
+}
+```
+
+`qml/Theme.qml`, `qml/NoteCard.qml`, `qml/Main.qml`:
+
+```qml
+pragma Singleton
+import QtQuick
+
+QtObject {
+    readonly property color latar: "#fafafa"
+    readonly property color kartu: "#ffffff"
+    readonly property color teks: "#1f2937"
+    readonly property color aksen: "#2563eb"
+    readonly property int jarak: 12
+}
+```
+
+```qml
+import QtQuick
+import Catatan
+
+Rectangle {
+    id: root
+
+    property string judul
+    property string isi
+    property bool selesai: false
+    signal diklik()
+
+    implicitWidth: 320
+    implicitHeight: kolom.implicitHeight + 2 * Theme.jarak
+    radius: 8
+    color: Theme.kartu
+    border.width: 2
+    border.color: selesai ? Theme.aksen : "transparent"
+
+    Column {
+        id: kolom
+        anchors.fill: parent
+        anchors.margins: Theme.jarak
+        spacing: 4
+
+        Text {
+            text: root.judul
+            font.bold: true
+            color: Theme.teks
+        }
+        Text {
+            width: parent.width
+            text: root.isi
+            wrapMode: Text.Wrap
+            color: Theme.teks
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        onClicked: root.diklik()
+    }
+}
+```
+
+```qml
+import QtQuick
+import QtQuick.Window
+import Catatan
+
+Window {
+    id: jendela
+    width: 360
+    height: 480
+    visible: true
+    title: "Catatan"
+    color: Theme.latar
+
+    NoteModel { id: catatan }
+
+    ListView {
+        anchors.fill: parent
+        anchors.margins: Theme.jarak
+        spacing: Theme.jarak
+        model: catatan
+        delegate: NoteCard {
+            width: ListView.view.width
+            judul: model.title
+            isi: model.body
+            selesai: model.done
+            onDiklik: catatan.toggleDone(index)
+        }
+    }
+}
+```
+
+`tests/tst_notecard.qml` dan `tests/Catatan/qmldir`:
+
+```qml
+import QtQuick
+import QtTest
+import Catatan
+
+TestCase {
+    id: testCase
+    name: "NoteCard"
+    when: windowShown
+    width: 360; height: 200; visible: true
+
+    Component { id: kartu; NoteCard { judul: "Judul"; isi: "Isi catatan"; width: 300 } }
+    Component { id: spyKomponen; SignalSpy {} }
+
+    function test_ukuran_implisit() {
+        var k = createTemporaryObject(kartu, testCase)
+        verify(k.implicitHeight > 0)
+    }
+    function test_warna_kartu_mengikuti_tema() {
+        var k = createTemporaryObject(kartu, testCase)
+        compare(k.color, Theme.kartu)
+    }
+    function test_klik_memancarkan_sinyal() {
+        var k = createTemporaryObject(kartu, testCase)
+        var spy = createTemporaryObject(spyKomponen, testCase, { target: k, signalName: "diklik" })
+        mouseClick(k)
+        compare(spy.count, 1)
+    }
+}
+```
+
+```text
+module Catatan
+singleton Theme 1.0 ../../qml/Theme.qml
+NoteCard 1.0 ../../qml/NoteCard.qml
+```
+
+**Bedah yang penting bagi pembaca proyek asing:**
+
+- `qt_add_qml_module(catatan URI Catatan ...)` pada **executable** menanamkan modul ke dalam biner (resource `qrc:/Catatan/...`). Karena itu `main.cpp` memuat `qrc:/Catatan/qml/Main.qml`, dan `qmltestrunner` tidak dapat mengimpor `Catatan` dari biner. `tests/Catatan/qmldir` menutup celah itu: ia memetakan tipe yang diuji ke berkas QML **di disk**.
+- `set_source_files_properties(... QT_QML_SINGLETON_TYPE TRUE)` harus ditulis **sebelum** `qt_add_qml_module`, dan berpasangan dengan `pragma Singleton` di `Theme.qml`.
+- `QML_ELEMENT` di `notemodel.h` membuat `NoteModel` dapat dipakai di QML tanpa registrasi manual; berkas registrasi dibuat saat build (`catatan_qmltyperegistrations.cpp`).
+- `QQmlApplicationEngine::objectCreationFailed` membuat aplikasi keluar dengan kode -1 bila `Main.qml` gagal dimuat, alih-alih menggantung tanpa jendela.
+
+**Membangun dan membuat baseline \[uji, Qt 6.4.2\]:**
+
+```bash
+cd proyek-asing/catatan
+git init && git add -A && git commit -m 'Rilis awal Catatan (proyek asing)'
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 5 ./build/catatan ; echo "exit=$?"
+qmltestrunner -import tests -input tests/tst_notecard.qml
+```
+
+Hasil: 25 langkah build selesai; aplikasi keluar dengan `exit=124`, artinya **masih berjalan** saat `timeout` menghentikannya, tanpa galat atau peringatan; tes menghasilkan `Totals: 5 passed, 0 failed` (tiga fungsi tes ditambah `initTestCase` dan `cleanupTestCase`). Inilah **baseline yang dipercaya**: semua perubahan berikutnya diukur terhadapnya.
+
+**Dua tersandung nyata saat menyiapkan lab** (dan pelajarannya untuk proyek asing mana pun):
+
+- Build pertama gagal: `fatal error: notemodel.h: No such file or directory`, dari berkas yang **dibuat** build (`catatan_qmltyperegistrations.cpp`) yang menyertakan header apa adanya. Solusinya `target_include_directories(catatan PRIVATE src)` **\[uji\]**. Galat di berkas buatan sering menunjuk celah di CMake, bukan di kode Anda.
+- `git add -A` sempat menyeret folder `build/` ke commit baseline. Saya memperbaikinya dengan `.gitignore` berisi `build/` dan `git rm -r --cached build`. Baseline yang kotor merusak `git diff` dan `git format-patch` berikutnya; periksa `git ls-files` sebelum mengomit **\[uji\]**.
+
+**Perkakas:**
+
+| Alat | Fungsi di modul ini |
+| --- | --- |
+| `cmake`, `ninja` | Membangun proyek |
+| `qml` | Menjalankan QML terisolasi (14.6.5) dan membaca argumen |
+| `qmltestrunner` | Menjalankan tes yang sudah ada dan yang baru (14.6.7) |
+| `qmllint`, `qmlformat` | Pemeriksaan sebelum review (14.6.8) |
+| `rg`, `git` | Memetakan dan membaca riwayat; membuat patch (14.6.2, 14.6.8) |
+| `gdb` | Bila perlu masuk lebih dalam (14.5.6) |
+
+**Opsi lain untuk bahan latihan:**
+
+| Bahan | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Proyek buatan sendiri (ini) | Terkendali; tiap langkah bisa dibuktikan | Kurang realistis | Melatih alur, dan di modul ini |
+| Contoh resmi Qt (`examples/`) | Kecil dan terdokumentasi | Terlalu rapi dibanding proyek nyata | Latihan membaca |
+| Proyek sumber terbuka kecil (saran kurikulum) | Realistis | Perlu waktu memahami; belum tentu mudah dibangun | Latihan akhir |
+| Proyek besar nyata (Quickshell) | Paling realistis | Dipetakan dulu, jarang langsung diubah | 14.6.9 |
+
+**Praktik terbaik:**
+
+- Buat **baseline git** sebelum menyentuh apa pun, dan pastikan `git ls-files` hanya berisi source.
+- Kerjakan fitur di **cabang** terpisah; jangan mengubah baseline.
+- Catat versi Qt, platform, dan cara menjalankan tes **sebelum** mengubah kode.
+- Jalankan aplikasi GUI selalu dengan `timeout` dan platform `offscreen` di lingkungan tanpa layar.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `notemodel.h: No such file or directory` pada berkas buatan build | Jalur include tidak mencakup folder header | `target_include_directories(... src)` **\[uji\]** |
+| `git diff` dan patch penuh berkas `build/` | `build/` ikut terlacak | `.gitignore` dan `git rm -r --cached build` **\[uji\]** |
+| `qmltestrunner` tidak menemukan modul `Catatan` | Modul tertanam di biner | `qmldir` di disk yang memetakan berkas QML **\[uji\]** |
+| Aplikasi tidak pernah berhenti di skrip | Aplikasi GUI memang berjalan terus | `timeout`; kode `124` berarti «hidup» |
+
+**Referensi:** [qt\_add\_qml\_module](https://doc.qt.io/qt-6/qt-add-qml-module.html) · [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html)
+
+---
+
+### 14.6.1 Menjalankan dan mereproduksi
+
+*Sebelum mengubah apa pun, buktikan bahwa Anda dapat mengamati keadaan sebelum perubahan.*
+
+**Apa dan mengapa.** Butir pertama kurikulum punya dua tujuan: **baseline yang dipercaya** (apa yang berjalan, apa yang lulus, apa yang sudah bermasalah) dan **reproduksi kebutuhan** (bukti bahwa fitur memang belum ada, ditambah definisi tegas kapan ia dianggap ada). Tanpa keduanya Anda tidak dapat membedakan «saya merusaknya» dari «sudah rusak sejak awal», dan tidak tahu kapan harus berhenti.
+
+**Konsep dan filosofi.** Teknisi tidak membongkar mesin sebelum menghidupkannya. Tiga pertanyaan yang harus terjawab dengan keluaran nyata: **bisakah saya membangunnya? bisakah saya menjalankannya? apa kata tes yang sudah ada?** Jawabannya dicatat sebagai baseline. Satu pertanyaan lagi, yang dijawab **sebelum** menulis kode: **bagaimana saya tahu fitur ini selesai?**
+
+**Langkah dan hasil uji** (semuanya pada proyek lab 14.6.0, **\[uji\]**):
+
+**Langkah 1 — baca dokumen proyek** (`README`, `BUILD`, `CONTRIBUTING`) lebih dulu. Lab tidak punya; proyek nyata biasanya punya (14.6.9 membacanya di Quickshell).
+
+**Langkah 2 — bangun** di lingkungan Anda: berhasil setelah satu perbaikan jalur include (14.6.0).
+
+**Langkah 3 — jalankan** dengan pagar waktu dan platform tanpa layar:
+
+```bash
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 5 ./build/catatan ; echo "exit=$?"
+```
+
+Hasil: `exit=124`, yaitu aplikasi **hidup** sampai dihentikan `timeout`, tanpa galat atau peringatan. Kode keluar bermakna: `124` berarti hidup; `255` (dari `exit(-1)`) berarti `Main.qml` gagal dimuat karena kait `objectCreationFailed` di `main.cpp` **\[src\]**.
+
+**Langkah 4 — jalankan tes yang sudah ada**: `qmltestrunner -import tests -input tests/tst_notecard.qml` menghasilkan `Totals: 5 passed, 0 failed`.
+
+**Langkah 5 — catat pembanding lain** yang akan dipakai sesudahnya: jumlah peringatan `qmllint` dan status `qmlformat` (14.6.8).
+
+**Langkah 6 — reproduksi kebutuhan**: buktikan bahwa `--gelap` memang belum didukung:
+
+```bash
+rg -n 'arguments|gelap' qml src main.cpp
+timeout 5 ./build/catatan --gelap ; echo "exit=$?"
+```
+
+Hasil: `rg` tidak menemukan apa pun (tidak ada kode yang membaca argumen), dan aplikasi tetap hidup (`exit=124`); Qt tidak menolak argumen yang tak dikenal, jadi `--gelap` **diabaikan diam-diam**. Pada 14.6.5, `Main.qml` asli dijalankan terisolasi dengan `-- --gelap` dan warna jendelanya tetap `#fafafa` sebelum patch **\[uji\]**.
+
+**Langkah 7 — tulis definisi selesai** (kriteria penerimaan) sebelum mengubah kode:
+
+- Dengan `--gelap`: `Theme.latar` menjadi `#111827`, kartu `#1f2937`, teks `#f9fafb`; warna aksen tetap.
+- Tanpa argumen: tampilan sama persis dengan sekarang.
+- Semua tes lama tetap hijau; tes baru untuk fitur ini ada dan hijau.
+- Peringatan `qmllint` tidak bertambah; format mengikuti gaya berkas sekitarnya.
+- Perubahan kecil dan bisa diterapkan bersih lewat `git am`.
+
+**Catatan baseline** (isi nyata dari lab; simpan di catatan investigasi, 14.6.8):
+
+```text
+BASELINE (sebelum perubahan apa pun)
+Commit    : 858bb5f «Rilis awal Catatan (proyek asing)»
+Lingkungan: Qt 6.4.2, Ubuntu 24.04, QT_QPA_PLATFORM=offscreen, QT_QUICK_BACKEND=software
+Bangun    : cmake -S . -B build -G Ninja && cmake --build build   -> sukses (25 langkah)
+Jalan     : timeout 5 ./build/catatan   -> exit 124 (hidup), tanpa peringatan
+Tes       : qmltestrunner -import tests -input tests/tst_notecard.qml -> 5 lulus, 0 gagal
+Lint      : qmllint -I build qml/*.qml  -> 6 peringatan, semuanya di Main.qml (sudah ada sejak awal)
+Format    : Main.qml dan NoteCard.qml tidak sesuai qmlformat sejak awal; Theme.qml rapi
+            -> jangan memformat ulang berkas yang tidak sesuai (akan menambah derau di patch)
+Kebutuhan : «--gelap» belum didukung; rg tidak menemukan kode yang membaca argumen
+```
+
+Enam peringatan lint baseline adalah: `QAbstractItemModel was not found`, `Type NoteModel is used but it is not resolved` (qmllint tidak melihat tipe C++ model), dan empat `Unqualified access` pada delegate di `Main.qml` **\[uji\]**. Mengetahui angka ini sekarang membuat Anda dapat membuktikan nanti bahwa patch **tidak menambah** peringatan.
+
+**Bagaimana bila baseline tidak hijau?** Proyek asing sering sudah punya tes gagal. Contoh nyata dari modul ini: tes upstream `tst_button.qml` menghasilkan 19 lulus dan 1 gagal pada 6.4.2 (14.5.7). Aturannya: **catat** kegagalan yang sudah ada sebagai «diketahui», **jangan memperbaikinya dalam patch yang sama**, dan bandingkan hasil sebelum dan sesudah, bukan terhadap «hijau semua».
+
+**Opsi lain untuk menetapkan baseline:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Bangun lokal dari source (ini) | Persis yang akan Anda ubah | Memakan waktu pertama kali | Selalu, untuk kode yang akan diubah |
+| Log CI milik proyek | Cepat; menunjukkan kegagalan yang sudah dikenal | Lingkungannya bukan lingkungan Anda | Memeriksa apakah kegagalan lokal wajar |
+| Kontainer atau mesin bersih | Menyingkirkan pengaruh lingkungan | Perlu penyiapan | Hasil lokal meragukan |
+| Paket biner distro | Sangat cepat | Bukan source yang akan Anda ubah | Hanya untuk melihat perilaku bawaan |
+
+**Praktik terbaik:**
+
+- Tulis baseline dan definisi selesai **sebelum** membuka editor.
+- Simpan perintah persis yang dipakai; baseline yang tidak bisa diulang tidak berguna.
+- Pada setiap perintah `rg` yang dipakai di skrip, beri path (`.`); tanpa path, pada pipa atau CI tanpa TTY `rg` membaca stdin dan keluarannya kosong **\[uji\]**.
+- Jalankan aplikasi GUI selalu dengan `timeout` dan platform `offscreen` bila tanpa layar.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| «Saya yang merusak ini?» tidak terjawab | Tidak ada baseline sebelum mengubah | Catat baseline lebih dulu |
+| Fitur «selesai» tetapi pemilik proyek menolak | Tidak ada definisi selesai bersama | Tulis kriteria penerimaan di awal |
+| Memperbaiki tes yang gagal sejak awal di patch yang sama | Mencampur dua urusan | Pisahkan: laporkan atau perbaiki dalam patch lain |
+| `rg` tidak menghasilkan apa pun di skrip | Tanpa path, `rg` membaca stdin | Tambahkan `.` atau path folder **\[uji\]** |
+| Aplikasi dianggap macet | Aplikasi GUI memang tidak berhenti | `timeout`; kode `124` berarti hidup |
+
+**Referensi:** [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html) · [QQmlApplicationEngine](https://doc.qt.io/qt-6/qqmlapplicationengine.html)
+
+---
+
+### 14.6.2 Memetakan arsitektur
+
+*Peta dibuat dari yang pasti ke yang mungkin: titik masuk dulu, ketergantungan kemudian.*
+
+**Apa dan mengapa.** Butir kedua kurikulum: temukan titik masuk (`main.cpp` dan `Main.qml`), siapa memanggil siapa, dan apa yang terdaftar. Hasilnya satu halaman peta yang menjawab: «bila saya mengubah X, berkas mana yang terlibat dan siapa yang terdampak?» Peta ini juga yang kelak memberi tahu Anda di mana titik ekstensi berada (14.6.4).
+
+**Konsep dan filosofi.** Pemetaan top-down dalam tiga lapis: **struktur** (berkas dan ukurannya), **alur** (dari titik masuk ke tipe-tipe), dan **kontrak** (apa yang diekspos: properti, sinyal, peran model, singleton). Semuanya dapat diperoleh dari pencarian teks yang murah dan akurat; tidak perlu IDE.
+
+**Resep** (dijalankan di baseline, folder `catatan`):
+
+```bash
+git ls-files                                                   # (1) struktur
+rg -n 'engine.load|QUrl' main.cpp                              # (2) titik masuk
+rg -n 'QML_ELEMENT|QML_SINGLETON|QML_NAMED_ELEMENT|qmlRegister|QT_QML_SINGLETON_TYPE|pragma Singleton' . -g '!build'   # (3) registrasi tipe
+rg -n '^import' qml                                            # (4) ketergantungan impor
+rg -c 'Theme\.' qml                                             # (5) siapa memakai Theme
+rg -n '^\s*(signal|property|readonly property) ' qml            # (6) kontrak komponen
+```
+
+**Hasil uji \[uji\]:**
+
+- (1) Sembilan berkas terlacak ditambah `.gitignore`: `CMakeLists.txt`, `main.cpp`, `qml/Main.qml`, `qml/NoteCard.qml`, `qml/Theme.qml`, `src/notemodel.cpp`, `src/notemodel.h`, `tests/Catatan/qmldir`, `tests/tst_notecard.qml`.
+- (2) `main.cpp:11`: `engine.load(QUrl(QStringLiteral("qrc:/Catatan/qml/Main.qml")))`. Titik masuk adalah `Main.qml` di resource modul `Catatan`.
+- (3) Tiga baris: `src/notemodel.h:10` (`QML_ELEMENT`), `CMakeLists.txt:8` (`QT_QML_SINGLETON_TYPE TRUE`), dan `qml/Theme.qml:1` (`pragma Singleton`). Hanya **satu** tipe C++ yang terdaftar dan **satu** singleton.
+- (4) `Main.qml` mengimpor `QtQuick`, `QtQuick.Window`, dan `Catatan`; `NoteCard.qml` mengimpor `QtQuick` dan `Catatan`; `Theme.qml` hanya `QtQuick`. Semua tipe proyek berasal dari satu modul, `Catatan`.
+- (5) `NoteCard.qml` memakai `Theme.` pada 6 baris, `Main.qml` pada 3 baris. Theme dipakai oleh semua berkas tampilan.
+- (6) Kontrak `NoteCard`: properti `judul`, `isi`, `selesai`, dan sinyal `diklik()`. Kontrak `Theme`: lima properti `readonly` (`latar`, `kartu`, `teks`, `aksen`, `jarak`).
+
+**Peta yang dihasilkan:**
+
+```text
+ main.cpp ── memuat ──> qrc:/Catatan/qml/Main.qml  (Window)
+                          |-- NoteModel  (C++, src/notemodel.*, QML_ELEMENT)   <- sumber data
+                          |-- ListView ── delegate ──> NoteCard.qml            <- komponen tampilan
+                          |                             |-- sinyal diklik() -> catatan.toggleDone(index)
+                          |                             '-- warna: Theme.kartu, Theme.teks, Theme.aksen
+                          '-- warna jendela: Theme.latar
+ Theme.qml (singleton)   <- 9 baris pemakaian: NoteCard 6, Main 3             <- satu-satunya sumber warna
+ tests/tst_notecard.qml  <- menguji NoteCard dan Theme lewat tests/Catatan/qmldir
+```
+
+**Membaca peta:** (1) seluruh warna lewat `Theme`, jadi tampilan dapat diubah dari satu tempat; (2) `NoteModel` hanya diakses lewat tiga peran (`title`, `body`, `done`) dan satu fungsi (`toggleDone`); (3) antarmuka `NoteCard` kecil dan eksplisit; (4) hanya ada satu modul, jadi tidak ada ketergantungan lintas modul yang perlu dikhawatirkan. Keempat butir ini langsung menjadi bahan 14.6.4.
+
+**Templat peta satu halaman** untuk proyek lain:
+
+```text
+Titik masuk        : berkas dan baris (mis. main.cpp:11 memuat Main.qml)
+Modul dan URI      : daftar URI yang diekspos proyek
+Tipe C++ terdaftar : daftar kelas ber-QML_ELEMENT atau qmlRegister*, beserta berkasnya
+Singleton          : daftar dan siapa pemakainya
+Komponen QML       : nama, properti dan sinyal publik (antarmuka)
+Alur data          : dari sumber (model, layanan) ke tampilan
+Tes dan cara jalan : perintah persis
+Sambungan luar     : plugin, resource, argumen baris perintah, variabel lingkungan
+```
+
+**Opsi lain untuk memetakan:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| `rg` dan `git ls-files` (ini) | Cepat, tepat, bisa diulang di skrip | Tidak paham struktur bahasa | Pemetaan awal |
+| Qt Creator («cari pemakaian», hierarki) | Paham struktur C++ dan QML | Perlu proyek terbuka dan terkonfigurasi **\[belum diuji lokal\]** | Menelusuri alur panjang |
+| Server bahasa `qmlls` di editor | Lompat ke definisi dan pemakaian | Perlu konfigurasi editor **\[belum diuji lokal\]** | Pembacaan harian |
+| `qmllint` (14.6.8) | Menemukan tipe yang tak terselesaikan | Bukan alat pemetaan | Memeriksa ketergantungan impor |
+
+**Praktik terbaik:**
+
+- Mulai dari titik masuk, bukan dari berkas yang namanya menarik.
+- Tulis peta sebagai **keluaran perintah**, bukan ingatan; perintahnya bisa diulang saat proyek berubah.
+- Batasi peta pada **jalur fitur** yang Anda kerjakan; peta seluruh proyek jarang diperlukan.
+- Kecualikan folder hasil build (`-g '!build'`, atau andalkan `.gitignore`), supaya hasil tidak ganda **\[uji\]**.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Hasil pencarian ganda | Salinan hasil build ikut dicari | `-g '!build'` atau `rg` dengan `.gitignore` **\[uji\]** |
+| Titik masuk tak ditemukan | Dikira selalu `Main.qml`; padahal dimuat `main.cpp` atau daftar `QML_FILES` | Baca `main.cpp` dan `CMakeLists.txt` lebih dulu |
+| Tipe C++ terlewat | Registrasi bisa lewat makro, `qmlRegisterType`, atau berkas `qmldir` | Cari ketiganya (resep 3) |
+| Peta terlalu besar | Memetakan seluruh proyek | Batasi pada jalur fitur |
+| Keluaran kosong di skrip | `rg` tanpa path membaca stdin | Beri path `.` (14.6.1) **\[uji\]** |
+
+**Referensi:** [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html) · [QML Modules](https://doc.qt.io/qt-6/qtqml-modules-topic.html)
+
+---
+
+### 14.6.3 Menelusuri dengan log dan `QML_IMPORT_TRACE`
+
+*Biarkan program menceritakan alurnya sendiri sebelum Anda menebak.*
+
+**Apa dan mengapa.** Butir ketiga kurikulum: setelah peta **statis** (14.6.2), amati alur **dinamis**: modul apa yang benar-benar diimpor, dari jalur mana, berkas apa yang dimuat, dan apa yang tercetak. Peta menjawab «apa yang ada»; penelusuran menjawab «apa yang terjadi».
+
+**Konsep dan filosofi.** Empat jenis jejak, dari yang paling tidak menyentuh proyek: (1) variabel lingkungan dan kategori log Qt, tanpa mengubah kode; (2) `strace`, kebenaran tingkat sistem berkas; (3) `console.log` di **harness Anda sendiri**, bukan di proyek; (4) `gdb` (14.5.6). Aturan emasnya: **jangan menyisipkan log ke proyek asing**; bila terpaksa, sementara dan tidak pernah ikut dikomit.
+
+**Langkah 1 — jejak impor aplikasi sungguhan:**
+
+```bash
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_IMPORT_TRACE=1 timeout 5 ./build/catatan 2> jejak.txt
+wc -l < jejak.txt
+rg -F '"Catatan"' jejak.txt
+rg 'addImportPath' jejak.txt
+rg 'importExtension' jejak.txt
+```
+
+Hasil **\[uji\]**: jejak berisi 85 baris. Cuplikan yang menjawab pertanyaan peta:
+
+```text
+qt.qml.import: addImportPath: "/usr/lib/x86_64-linux-gnu/qt6/qml"
+qt.qml.import: addImportPath: "qrc:/qt-project.org/imports"
+qt.qml.import: addImportPath: "/home/claude/proyek-asing/catatan/build"
+qt.qml.import: addLibraryImport: qrc:/Catatan/qml/Main.qml "Catatan" version ' invalid ' as ""
+qt.qml.import: addLibraryImport: qrc:/Catatan/qml/NoteCard.qml "Catatan" version ' invalid ' as ""
+```
+
+Dan `importExtension` memuat tujuh `qmldir`, di antaranya `"/home/claude/proyek-asing/catatan/build/Catatan/qmldir"` untuk modul proyek, serta `QtQuick`, `QtQuick/Window`, `QtQml/WorkerScript` (dari `/usr/lib/x86_64-linux-gnu/qt6/qml`) dan `QtQuick`, `QtQml`, `QtQml/Models` (dari resource `:/qt-project.org/imports`).
+
+**Membaca jejak:**
+
+- **Dua** berkas mengimpor `Catatan`: `Main.qml` dan `NoteCard.qml`. Keduanya bergantung pada modul induk yang sama (cocok dengan peta 14.6.2).
+- **Tiga jalur impor**: pustaka sistem Qt, resource `qrc:/qt-project.org/imports`, dan **folder tempat biner berada** (`build`). Qt menambahkan folder aplikasi ke jalur impor secara otomatis; karena itu `build/Catatan/qmldir` ditemukan.
+- `build/Catatan/qmldir` hasil CMake berisi `prefer :/Catatan/` dan memetakan `Main`, `NoteCard`, dan `Theme` ke berkas relatif **\[uji\]**: Qt membaca `qmldir` itu dari disk, tetapi berkas QML-nya diambil dari **resource** di dalam biner.
+- Bukti sisi sebaliknya: bila `qmltestrunner` diarahkan ke folder itu (`-import build`), tes gagal dengan `Type NoteCard unavailable` dan `qrc:/Catatan/qml/NoteCard.qml: No such file or directory`, karena resource itu hanya ada di dalam biner `catatan` **\[uji\]**. Itulah alasan 14.6.0 memakai `tests/Catatan/qmldir` yang menunjuk berkas QML di disk.
+
+Pemetaan baris jejak ke fungsi (`addImportPath`, `addLibraryImport`, `importExtension`) sudah ada di 14.5.4.
+
+**Langkah 2 — log berkonteks.** Pesan `console.log` dari QML membawa konteks **berkas, baris, dan ekspresi** walau Qt dipasang sebagai build rilis; ini berbeda dari log internal Qt yang konteksnya `unknown` (14.5.6). Pada harness `isolasi/jalankan.qml` (14.6.5) **\[uji\]**:
+
+```bash
+QT_MESSAGE_PATTERN='[%{category}] %{file}:%{line} %{function}: %{message}' qml -I isolasi isolasi/jalankan.qml
+```
+
+```text
+[qml] file:///home/claude/proyek-asing/isolasi/jalankan.qml:13 expression for onCompleted: args: ["/usr/lib/qt6/bin/qml","-I","isolasi","isolasi/jalankan.qml"]
+[qml] file:///home/claude/proyek-asing/isolasi/jalankan.qml:14 expression for onCompleted: warna jendela = #fafafa
+```
+
+Semua `console.log` berada di kategori `qml`. `QT_LOGGING_RULES="qml.debug=false"` membungkamnya (2 baris menjadi 0) tanpa memengaruhi jejak impor, yang tetap 169 baris pada harness; sebaliknya, `QT_LOGGING_RULES="*.debug=false;qml.debug=true"` tetap menyisakan kedua baris `console.log` dan **juga tidak** membungkam `QML_IMPORT_TRACE`, karena jejak impor dinyalakan oleh variabel lingkungannya sendiri **\[uji\]**. Untuk menelusuri proyek asing tanpa mengubahnya, taruh `console.log` di **harness** yang memuat komponen proyek, bukan di komponennya.
+
+**Langkah 3 — `strace` untuk berkas QML yang dimuat.** Bila QML dimuat dari disk (seperti pada harness terisolasi), setiap berkas QML memunculkan satu percobaan membuka berkas cache `.qmlc`; urutan percobaan itu memperlihatkan **berkas apa yang dimuat dan dalam urutan apa**:
+
+```bash
+strace -f -e trace=openat -o st.txt qml -I isolasi isolasi/jalankan.qml
+rg -o '[^"/]+\.qmlc' st.txt
+```
+
+Hasil **\[uji\]**: `jalankan`, `Theme`, `Main`, `NoteModel`, lalu `NoteCard` (ditambah `default` dan `resizeItemToWindow`, milik runtime `qml` sendiri). Jadi `Main.qml` menarik `Theme` lebih dulu (impor modul), baru `NoteModel` dan `NoteCard` (tipe yang dipakai). Probe juga menunjukkan lokasi cache disk `qml`: `/root/.cache/QtProject/Qml Runtime/qmlcache/<sha1>.qmlc`.
+
+Pada **aplikasi sungguhan**, hasilnya kosong: dari 500 baris `openat`, tidak ada satu pun berkas `.qml` atau `.qmlc` yang dibuka, karena QML tertanam sebagai resource **\[uji\]**. Dalam kasus itu, jejak impor (langkah 1) adalah alat Anda. Log `QT_LOGGING_RULES="qt.qml.diskcache=true"` juga kosong untuk aplikasi ini **\[uji\]**.
+
+**Langkah 4 — kapan naik ke `gdb`.** Bila jejak impor, log, dan `strace` belum menjelaskan **mengapa sebuah tipe dibuat atau sebuah nilai berubah**, naiklah ke 14.5.6: breakpoint pada fungsi Qt yang diekspor (mis. `QQmlComponent::create`) atau `QT_FATAL_WARNINGS=1` untuk menemukan sumber peringatan.
+
+**Opsi lain untuk menelusuri:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| `QML_IMPORT_TRACE` dan `QT_LOGGING_RULES` | Tanpa mengubah proyek | Hanya yang sudah diberi log oleh Qt | Selalu pertama |
+| `QT_MESSAGE_PATTERN` | Menambah berkas, baris, fungsi pada pesan QML | Konteks internal Qt tetap `unknown` pada build rilis | Menelusuri `console.log` |
+| `strace -e trace=openat` | Kebenaran tingkat sistem berkas | Tidak melihat resource tertanam | Memastikan berkas yang dimuat |
+| `console.log` di harness | Fleksibel; tanpa menyentuh proyek | Hanya yang dapat dijangkau harness | Mengamati properti dan sinyal |
+| Debugger dan profiler QML (12.1, 11.4) | Memahami binding dan JS | Perlu menyalakan debugging di build | Pertanyaan level QML |
+| `gdb` (14.5.6) | Urutan panggilan nyata | Perlu simbol untuk detail | Setelah semua di atas |
+
+**Praktik terbaik:**
+
+- Mulai dari jejak yang **tidak mengubah proyek**; baru naik bila perlu.
+- Arahkan jejak ke **berkas** (`2> jejak.txt`) dan sertakan `timeout`; jangan memotong dengan `head`, karena `head` menghentikan aplikasi dengan SIGPIPE sebelum kode yang Anda selidiki berjalan (14.6 audit, butir 3).
+- Simpan jejak baseline untuk dibandingkan dengan jejak setelah patch (jumlah baris dan modul yang diimpor harus sama, kecuali Anda sengaja menambah impor).
+- Catat bahwa QML tertanam tidak terlihat di `strace`; pilih alat sesuai cara proyek memuat QML.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Jejak terpotong, kode yang diselidiki tak sempat jalan | Pipa ke `head` menghentikan aplikasi (SIGPIPE, kode 141) | Keluaran ke berkas, dengan `timeout` **\[uji\]** |
+| `strace` tidak menampilkan berkas QML | QML tertanam sebagai resource | Pakai jejak impor, atau jalankan QML dari disk lewat harness **\[uji\]** |
+| `%{function}` bernilai `unknown` untuk pesan Qt | Build rilis tanpa konteks pesan | Gunakan pesan QML (`console.log`) atau `gdb` **\[uji\]** |
+| Dikira modul proyek tak ditemukan dari disk | `build/Catatan/qmldir` memang dibaca dari disk; hanya isinya yang menunjuk ke resource | Baca `qmldir` hasil build **\[uji\]** |
+| Menyisipkan `console.log` ke proyek lalu terlanjur dikomit | Log sementara ikut `git add -A` | Pakai harness; periksa `git diff` sebelum komit (14.6.8) |
+
+**Referensi:** [QML Import Statements](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [QLoggingCategory](https://doc.qt.io/qt-6/qloggingcategory.html)
+
+---
+
+### 14.6.4 Menemukan titik ekstensi
+
+*Cara terbaik menambah fitur ke kode orang lain adalah lewat pintu yang memang sudah mereka pasang.*
+
+**Apa dan mengapa.** Butir keempat kurikulum. **Titik ekstensi** adalah tempat perilaku atau tampilan dapat ditambah atau diubah tanpa membongkar logika yang ada: sinyal, properti, singleton konfigurasi, delegate, atau tipe yang bisa diperluas dari luar. Mengenalinya **sebelum menulis kode** menentukan ukuran patch, dan ukuran patch menentukan apakah pemilik proyek mau menerimanya.
+
+**Konsep dan filosofi.** «Tangga invasivitas»: dari yang tidak menyentuh kode pemilik sampai yang mengubah logikanya. Aturannya: **pilih anak tangga terendah yang masih mencukupi kebutuhan untuk semua pemakai**. Prinsip «operasi sekecil mungkin» dari 14.1 adalah ini, dalam bentuk pendek.
+
+| Anak tangga | Contoh | Menyentuh kode pemilik? |
+| --- | --- | --- |
+| 1. Konfigurasi dari luar | Argumen baris perintah, variabel lingkungan, berkas pengaturan | Tidak |
+| 2. Properti atau singleton konfigurasi yang sudah ada | `Theme` yang menjadi satu-satunya sumber warna | Menambah nilai, bukan logika |
+| 3. Sinyal dan handler | `Connections`, `onDiklik` | Tidak mengubah pemancarnya |
+| 4. Antarmuka komponen | Memakai `NoteCard` apa adanya dengan properti dan sinyalnya | Tidak |
+| 5. Penggantian komponen | `delegate`, `Loader`, style Controls (14.5.3) | Sedikit |
+| 6. Perluasan tipe C++ dari luar | `QML_EXTENDED`, `QML_FOREIGN` (14.1) | Tidak, tetapi perlu tipenya dapat dijangkau dari modul Anda |
+| 7. Modul atau plugin baru | Kode baru yang terpisah (14.3) | Satu titik pemasangan |
+| 8. Patch pada kode asli | Mengubah fungsi atau komponen pemilik | Ya; pilihan terakhir |
+
+**Mencari titik ekstensi di proyek nyata** (baseline `catatan`, **\[uji\]**):
+
+```bash
+rg -n 'pragma Singleton' qml                                   # anak tangga 2
+rg -n '^\s*signal |^\s*on[A-Z][A-Za-z]*:' qml                  # anak tangga 3
+rg -n '^\s*property ' qml                                      # anak tangga 4
+rg -n 'Loader|Component \{|delegate:' qml                      # anak tangga 5
+rg -n 'arguments|qgetenv|QSettings|Qt.application' qml src main.cpp   # anak tangga 1
+rg --files -g 'qmldir' . | rg -v '^./build'                    # anak tangga 7
+```
+
+**Hasil dan pembacaannya:**
+
+| Anak tangga | Di `Catatan` | Bukti |
+| --- | --- | --- |
+| 1. Konfigurasi luar | **Tidak dipakai kode mana pun**, tetapi tersedia: `Qt.application.arguments` dapat dibaca dari QML (terbukti di 14.6.5) | Pencarian argumen dan lingkungan kosong |
+| 2. Properti atau singleton | **Ada: `Theme`**, satu-satunya singleton dan satu-satunya sumber warna | `qml/Theme.qml:1`; 9 baris pemakai (14.6.2) |
+| 3. Sinyal | `NoteCard.diklik()`, dipakai `Main.qml:25` | Tidak relevan untuk tema |
+| 4. Antarmuka komponen | `judul`, `isi`, `selesai` (`NoteCard.qml:7` sampai `9`) | Tidak ada properti warna; menambahnya mengubah antarmuka |
+| 5. Penggantian komponen | `delegate: NoteCard {` (`Main.qml:20`); tidak ada `Loader` | Tidak relevan untuk tema |
+| 6. `QML_EXTENDED` atau `QML_FOREIGN` | **Praktis tidak tersedia**: `NoteModel` ada di dalam executable (`qt_add_executable` dengan `qt_add_qml_module` pada target yang sama), sehingga modul lain tidak dapat menautkannya **\[src\]** | `CMakeLists.txt` |
+| 7. Modul baru | Mungkin, tetapi berlebihan untuk tema | Satu `qmldir` di source: hanya milik tes |
+
+**Memilih.** Kebutuhan: «ubah **semua** warna». Karena seluruh warna berasal dari `Theme` (anak tangga 2), satu properti `gelap` di sana langsung berlaku bagi setiap pemakai, tanpa menyentuh `NoteCard.qml`. Pembanding tiga kandidat, dengan angka dari lab:
+
+| Kandidat | Berkas disentuh | Ukuran | Catatan |
+| --- | --- | --- | --- |
+| A. Properti `gelap` di `Theme` dan pembacaan argumen di `Main` (**dipilih**) | 2 (`Theme.qml`, `Main.qml`) | 7 baris ditambah, 3 diubah | Semua pemakai `Theme` ikut berubah; antarmuka komponen tidak berubah **\[uji\]** |
+| B. Menyalin `NoteCard` dan `Theme` menjadi varian gelap | 2 berkas baru, plus `Main` harus memilih | 52 baris duplikat (42 + 10) | Dua salinan harus dirawat bersama; setiap perbaikan dilakukan dua kali **\[uji\]** |
+| C. Menambah properti warna ke `NoteCard` dan meneruskannya dari `Main` | `NoteCard.qml`, `Main.qml`, mungkin `Theme.qml` | Menyentuh 9 baris pemakai `Theme.` dan mengubah antarmuka komponen | Mengubah API komponen yang mungkin dipakai pihak lain |
+
+**Titik ekstensi yang dirancang dan yang kebetulan.** Yang **dirancang**: singleton konfigurasi, properti dan sinyal berantarmuka jelas, `delegate`, `Loader`, `Component`. Yang **kebetulan**: referensi `id` lintas berkas, rantai `parent.parent`, status global. Mengaitkan fitur Anda pada yang kebetulan membuatnya patah saat pemilik merapikan kodenya; pilih yang dirancang.
+
+**Gambaran di proyek yang lebih besar \[uji\].** Quickshell (14.6.9) mendaftarkan tipe QML dengan 91 `QML_ELEMENT`, 30 `QML_NAMED_ELEMENT`, 30 `QML_SINGLETON`, 39 `QML_UNCREATABLE`, dan 5 `QML_ATTACHED`, tetapi **nol** `QML_EXTENDED` dan **nol** `QML_FOREIGN`. Perluasan tipe dari luar jarang menjadi jalan utama; yang lazim adalah modul QML yang saling terpisah, singleton, dan tipe terlampir.
+
+**Praktik terbaik:**
+
+- Tulis daftar titik ekstensi yang ada **sebelum** memilih; pilihan terbaik sering terlihat setelah daftarnya ada.
+- Periksa **radius dampak** sebelum mengubah antarmuka: `rg` pemakai, dan baca tes yang menyentuhnya.
+- Pilih anak tangga terendah yang menutup kebutuhan **semua** pemakai, bukan hanya kasus Anda.
+- Bila Anda harus naik ke anak tangga yang lebih tinggi, tulis alasannya di catatan investigasi (14.6.8).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Fitur kecil menghasilkan patch besar | Memilih anak tangga yang nyaman bagi Anda, bukan yang terendah | Daftar titik ekstensi dulu; ukur tiap kandidat |
+| Menambah properti ke komponen padahal singleton konfigurasi sudah ada | Tidak mencari `pragma Singleton` | Resep anak tangga 2 |
+| Menyalin komponen menjadi varian | Takut mengubah yang ada | Cari properti atau singleton yang membuat satu salinan cukup (kandidat A) **\[uji\]** |
+| Mengandalkan `id` atau `parent.parent` lintas berkas | Memakai titik ekstensi kebetulan | Pakai properti dan sinyal yang dideklarasikan |
+| Mengira `QML_EXTENDED` selalu bisa dipakai | Tipe ada di executable, tidak dapat ditautkan | Periksa cara target dibangun (`CMakeLists.txt`) **\[src\]** |
+| Mengubah antarmuka komponen tanpa memeriksa pemakai | Tidak mencari pemakai | `rg` nama komponen dan baca tesnya |
+
+**Referensi:** [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html) · [QML Modules](https://doc.qt.io/qt-6/qtqml-modules-topic.html)
+
+---
+
+### 14.6.5 Contoh minimal terisolasi
+
+*Mengubah satu hal pada satu waktu hanya mungkin bila putaran kerjanya hitungan detik, bukan menit.*
+
+**Apa dan mengapa.** Butir kelima kurikulum: jalankan bagian proyek yang relevan **sendirian**, dengan runner `qml`. Manfaatnya ganda: putaran «ubah, jalankan, amati» menjadi sangat cepat, dan hasilnya adalah **contoh minimal** yang dapat dilampirkan pada laporan bug atau patch. Pada proyek dengan tipe C++, kuncinya adalah **menggantikan batas C++ dengan tiruan QML** yang kontraknya sama.
+
+**Konsep dan filosofi.** Pisahkan dua hal: **yang ingin diuji** (di sini `Main.qml` asli, `NoteCard.qml`, `Theme.qml`) dan **yang hanya menjadi syarat** (di sini `NoteModel` yang berupa C++ dan tidak dapat dimuat oleh `qml`). Yang pertama dipakai **apa adanya dari proyek**; yang kedua diganti tiruan kecil dengan antarmuka yang sama (tiga peran dan satu fungsi). Ruang kerja isolasi diletakkan **di luar repositori**, supaya tidak pernah ikut masuk ke patch.
+
+**Tiga berkas harness** (folder `proyek-asing/isolasi`, di luar `catatan`):
+
+`Catatan/qmldir`: memetakan modul `Catatan` ke berkas asli, kecuali `NoteModel`:
+
+```text
+module Catatan
+singleton Theme 1.0 ../../catatan/qml/Theme.qml
+NoteCard 1.0 ../../catatan/qml/NoteCard.qml
+NoteModel 1.0 NoteModel.qml
+```
+
+`Catatan/NoteModel.qml`: tiruan QML untuk `NoteModel`; peran dan fungsi sama dengan versi C++:
+
+```qml
+import QtQuick
+
+// Tiruan (mock) QML untuk NoteModel yang aslinya C++: peran dan fungsi sama.
+ListModel {
+    ListElement { title: "Belanja"; body: "Beli kopi dan roti"; done: false }
+    ListElement { title: "Laporan"; body: "Selesaikan laporan mingguan"; done: true }
+
+    function toggleDone(row) { setProperty(row, "done", !get(row).done) }
+}
+```
+
+`jalankan.qml`: memuat `Main.qml` **asli** dan mencetak hal yang ingin diamati:
+
+```qml
+import QtQuick
+import Catatan
+
+Item {
+    Component.onCompleted: {
+        var c = Qt.createComponent(Qt.resolvedUrl("../catatan/qml/Main.qml"))
+        if (c.status !== Component.Ready) {
+            console.log("GALAT:", c.errorString())
+            Qt.quit()
+            return
+        }
+        var w = c.createObject(null)
+        console.log("args:", JSON.stringify(Qt.application.arguments))
+        console.log("warna jendela =", w.color)
+        Qt.quit()
+    }
+}
+```
+
+**Bedah:**
+
+- `qmldir` harness menggantikan modul `Catatan` yang tertanam di biner (14.6.3) dengan pemetaan ke berkas di disk. Karena `Main.qml` hanya menulis `import Catatan`, ia tidak perlu diubah sama sekali.
+- `NoteModel.qml` bertipe `ListModel`; bagi `Main.qml` dan `NoteCard`, peran `title`, `body`, `done` serta `toggleDone(row)` identik dengan model C++.
+- `Qt.createComponent(...)` lalu `c.status` dan `c.errorString()`: cara memuat berkas QML dengan **melihat galatnya**, bukan membiarkan gagal diam-diam. `c.createObject(null)` membuat jendelanya tanpa induk.
+- Harness mencetak argumen dan warna jendela: dua hal yang berubah oleh fitur kita (14.6.6).
+- `Qt.quit()` di akhir membuat proses berhenti sendiri; tanpanya `qml` menggantung (14.6.1).
+
+**Menjalankan dan hasil uji \[uji, Qt 6.4.2\]:**
+
+```bash
+cd proyek-asing
+QT_QPA_PLATFORM=offscreen qml -I isolasi isolasi/jalankan.qml
+QT_QPA_PLATFORM=offscreen qml -I isolasi isolasi/jalankan.qml -- --gelap
+```
+
+| Keadaan | Tanpa argumen | Dengan `-- --gelap` |
+| --- | --- | --- |
+| **Sebelum** patch (baseline) | `warna jendela = #fafafa` | `warna jendela = #fafafa` (argumen diabaikan) |
+| **Sesudah** patch (14.6.6) | `warna jendela = #fafafa` | `warna jendela = #111827` |
+
+`Qt.application.arguments` memuat **seluruh** baris perintah termasuk `-I isolasi`, nama berkas, `--`, dan `--gelap`, sehingga `Array.from(...).includes("--gelap")` dapat mendeteksinya.
+
+**Seberapa cepat putaran ini \[uji\]:**
+
+| Putaran | Waktu | Yang diperiksa |
+| --- | --- | --- |
+| `qml -I isolasi isolasi/jalankan.qml` | 0,07 sampai 0,08 detik (pertama kali 0,32 detik) | `Main.qml` asli dengan model tiruan |
+| `cmake --build build` setelah mengubah satu berkas QML | 2,4 sampai 4,0 detik (dua pengukuran: 2,36 dan 3,98) | Seluruh aplikasi, **belum** termasuk menjalankannya |
+
+Pada proyek mainan ini selisihnya sekitar 30 sampai 50 kali; pada proyek besar dengan banyak target C++, selisih menit lawan detik adalah hal biasa. **Jawaban untuk cek pemahaman kurikulum** («mengapa contoh minimal terisolasi lebih cepat?»): (1) tidak ada kompilasi dan penautan C++; (2) Anda mulai tepat dari titik yang relevan, bukan dari awal aplikasi; (3) keluarannya teks di konsol sehingga mudah diulang di skrip; (4) tidak ada keadaan lain yang mengganggu; (5) hasilnya dapat dilampirkan pada laporan bug.
+
+**Batas tiruan.** Tiruan hanya menjaga **kontrak** (peran dan fungsi), bukan perilaku internal: `ListModel` bukan `QAbstractListModel`, sehingga hal seperti urutan sinyal `dataChanged` atau penanganan indeks tidak persis sama. Karena itu verifikasi **akhir** selalu dilakukan pada aplikasi sungguhan (14.6.6: bangun ulang, jalankan dengan `--gelap`).
+
+**Opsi lain untuk menjalankan sebagian proyek:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| `qml` dengan harness dan tiruan (ini) | Sangat cepat; mudah dilampirkan | Tiruan bukan kode asli | Memahami dan mengembangkan sisi QML |
+| `qmltestrunner` dengan `qmldir` di disk (14.6.0) | Otomatis dan dapat diulang | Perlu menulis tes | Mengunci perilaku (14.6.7) |
+| Bangun ulang dan jalankan aplikasi | Paling jujur | Paling lambat | Verifikasi akhir |
+| Tipe C++ dibangun sebagai plugin lalu dimuat oleh `qml` | Tanpa tiruan | Mengubah cara proyek dibangun | Bila proyek memang menyediakannya |
+
+**Praktik terbaik:**
+
+- Pakai berkas **asli** proyek (tautan lewat `qmldir`, bukan salinan) agar harness selalu mengikuti perubahan Anda.
+- Tiru **hanya batas** (tipe C++, layanan sistem); jangan menyalin komponen QML.
+- Letakkan harness di luar repositori; bila ingin dibagikan, lampirkan terpisah dari patch.
+- Cetak **hal yang berubah** oleh fitur Anda (di sini argumen dan warna), bukan seluruh pohon objek.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Harness memuat `Catatan` tertanam dan gagal | Modul hanya ada di biner | `qmldir` di disk yang memetakan berkas asli **\[uji\]** |
+| Menyalin komponen ke harness lalu hasilnya tidak mengikuti perubahan | Salinan basi | Tautkan berkas asli lewat `qmldir` |
+| `qml` menggantung | Tidak ada `Qt.quit()` | Panggil `Qt.quit()` atau bungkus dengan `timeout` |
+| Hasil harness benar tetapi aplikasi sungguhan salah | Tiruan berbeda dari kode asli | Verifikasi akhir di aplikasi (14.6.6) |
+| Argumen tidak sampai ke QML | Argumen sebelum `--` dimakan oleh `qml` | Taruh argumen aplikasi setelah `--` **\[uji\]** |
+
+**Referensi:** [Qt QML Tools: qml runtime](https://doc.qt.io/qt-6/qtqml-tooling-qml.html) · [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html)
+
+---
+
+### 14.6.6 Patch kecil dan terfokus
+
+*Patch yang baik dapat dibaca dalam satu tarikan napas.*
+
+**Apa dan mengapa.** Butir keenam kurikulum: ubah sedikit, di tempat yang tepat. Patch kecil lebih cepat ditinjau, lebih mudah diuji, lebih jarang bentrok dengan pekerjaan orang lain, dan lebih mungkin diterima. Kesalahan umum yang disebut kurikulum, «mengubah banyak hal sekaligus», adalah lawannya.
+
+**Konsep dan filosofi.** Enam aturan patch kecil, yang di 14.6.8 juga menjadi daftar periksa review:
+
+1. **Satu tujuan** per patch.
+2. **Default tidak berubah**: tanpa argumen, perilaku sama persis dengan sebelumnya.
+3. **Menambah, bukan mengganti** antarmuka yang sudah ada.
+4. **Hanya baris yang perlu disentuh**: tanpa format ulang atau penggantian nama di luar tujuan.
+5. **Peringatan lint tidak bertambah.**
+6. **Tidak ada kode debug atau kode mati.**
+
+Urutan kerja sebenarnya: tes lebih dulu (14.6.7, merah), baru patch ini (hijau). Susunan modul mengikuti kurikulum, tetapi praktiknya terbalik.
+
+**Patch akhir** (kode produksi, `git diff master fitur/tema-gelap -- qml`) **\[uji\]**:
+
+```diff
+--- a/qml/Main.qml
++++ b/qml/Main.qml
+@@ -10,6 +10,8 @@ Window {
+     title: "Catatan"
+     color: Theme.latar
+ 
++    Component.onCompleted: Theme.gelap = Array.from(Qt.application.arguments).includes("--gelap")
++
+     NoteModel { id: catatan }
+ 
+     ListView {
+--- a/qml/Theme.qml
++++ b/qml/Theme.qml
+@@ -2,9 +2,11 @@ pragma Singleton
+ import QtQuick
+ 
+ QtObject {
+-    readonly property color latar: "#fafafa"
+-    readonly property color kartu: "#ffffff"
+-    readonly property color teks: "#1f2937"
++    property bool gelap: false
++
++    readonly property color latar: gelap ? "#111827" : "#fafafa"
++    readonly property color kartu: gelap ? "#1f2937" : "#ffffff"
++    readonly property color teks: gelap ? "#f9fafb" : "#1f2937"
+     readonly property color aksen: "#2563eb"
+     readonly property int jarak: 12
+ }
+```
+
+**Bedah, per keputusan:**
+
+- `property bool gelap: false` — satu-satunya keadaan baru yang dapat ditulis; nilai awal `false` menjaga perilaku lama (aturan 2).
+- Tiga warna berubah menjadi ekspresi `gelap ? gelap_nilai : terang_nilai`. Tetap `readonly` (tidak dapat ditugaskan dari luar), tetapi tetap **binding** yang bereaksi bila `gelap` berubah. Nama dan tipenya tidak berubah, jadi antarmuka `Theme` hanya **bertambah** satu properti (aturan 3). `aksen` dan `jarak` tidak disentuh.
+- `Main.qml`: satu baris `Component.onCompleted` setelah properti jendela dan sebelum anak-anaknya, mengikuti urutan yang sudah dipakai berkas itu.
+- `Array.from(Qt.application.arguments).includes("--gelap")`: pilihan ini hasil perbandingan. Versi pertama saya, `Qt.application.arguments.indexOf("--gelap") >= 0`, bekerja tetapi menaikkan peringatan `qmllint` dari 6 menjadi 7 (`Property "indexOf" not found on type "QStringList"`, aturan 5). Dua varian lint-netral saya coba: properti bantu `property var argumen: Qt.application.arguments` (dua baris), dan `Array.from(...).includes(...)` (satu baris). Keduanya tetap 6 peringatan; dipilih yang satu baris, dan terbukti benar pada `Main.qml` asli secara terisolasi (14.6.5) serta pada aplikasi yang dibangun ulang **\[uji\]**.
+
+**Ukuran dan apa yang sengaja tidak diubah \[uji\]:** kode produksi menyentuh **dua berkas, tujuh baris ditambah, tiga baris diubah**; dengan tes baru, `git diff --stat master fitur/tema-gelap` menunjukkan tiga berkas, 53 penambahan dan 3 penghapusan. `NoteCard.qml`, `main.cpp`, dan seluruh C++ **nol baris**; tidak ada `import` baru, tidak ada penggantian nama, tidak ada format ulang.
+
+**Mengapa tidak `qmlformat -i`?** Pada baseline, `Main.qml` dan `NoteCard.qml` sudah tidak sesuai `qmlformat` (hanya `Theme.qml` yang rapi) **\[uji\]**. Memformat ulang berkas yang tak rapi menambah puluhan baris derau pada patch dan menyembunyikan perubahan sebenarnya. Aturannya: **ikuti gaya berkas sekitarnya**; format hanya kode baru Anda sendiri bila proyek memang menerapkannya.
+
+**Opsi lain untuk membentuk perubahan:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Satu patch kecil (ini) | Mudah ditinjau dan dibatalkan | Perlu disiplin memilih titik ekstensi | Fitur kecil, tujuan tunggal |
+| Beberapa commit kecil berurutan | Tiap langkah dapat ditinjau sendiri | Perlu menjaga tiap commit tetap hijau | Fitur lebih besar: refaktor tanpa perubahan perilaku, lalu fitur, lalu tes |
+| Satu patch besar | Cepat ditulis | Sulit ditinjau; sering ditolak | Hindari |
+| Fork yang berjalan lama | Bebas | Semakin sulit digabung kembali | Hindari kecuali proyek memang menolak patch |
+
+**Praktik terbaik:**
+
+- Baca `git diff` Anda **sebagai pemeriksa**: adakah baris yang tidak langsung melayani tujuan?
+- Stage hanya yang dimaksud (`git add -p` atau berkas demi berkas), bukan `git add -A`; di lab `git add -A` pernah menyeret `build/` (14.6.0).
+- Bandingkan **jumlah** peringatan lint sebelum dan sesudah; bila bertambah, ganti bentuk kodenya.
+- Pastikan perilaku default tidak berubah dengan tes yang eksplisit (14.6.7).
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Patch berisi puluhan baris format | `qmlformat -i` atau penyunting memformat ulang berkas | Format hanya kode baru; periksa `git diff --stat` **\[uji\]** |
+| Peringatan lint bertambah | Bentuk kode yang tidak disukai alat | Bandingkan jumlah; coba varian lint-netral **\[uji\]** |
+| Perilaku default berubah | Fitur menyala tanpa diminta | Tes default yang eksplisit |
+| Antarmuka diganti, bukan ditambah | Mengganti nama atau tipe | Tambahkan properti baru, pertahankan yang lama |
+| Patch menduplikasi komponen | Tidak mencari titik ekstensi | 14.6.4, kandidat B |
+| Berkas build ikut terkomit | `git add -A` tanpa `.gitignore` | Periksa `git status` dan `git diff --stat` **\[uji\]** |
+
+**Referensi:** [QML Coding Conventions](https://doc.qt.io/qt-6/qml-codingconventions.html) · [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html)
+
+---
+
+### 14.6.7 Tes untuk fitur baru
+
+*Tes yang tidak pernah merah tidak membuktikan apa-apa.*
+
+**Apa dan mengapa.** Butir ketujuh kurikulum. Tes baru berfungsi tiga kali: membuktikan fitur bekerja, mengunci perilakunya agar tidak hilang, dan memperlihatkan kepada pemilik proyek bahwa Anda memahami kontraknya. Tes **lama** membuktikan hal lain: bahwa Anda tidak merusak yang sudah ada.
+
+**Konsep dan filosofi.** Siklus **merah, hijau, rapikan**. Tes ditulis **sebelum** fitur, dijalankan, dan harus **gagal karena alasan yang benar**: pesan gagalnya menunjuk ketiadaan fitur, bukan salah ketik atau salah impor. Baru kemudian patch dibuat sampai hijau. Tes yang tidak pernah merah mungkin menguji hal yang salah.
+
+Berkas `tests/tst_tema.qml` (46 baris) menguji fitur dari **empat sudut**:
+
+| Fungsi tes | Sudut | Yang dibuktikan |
+| --- | --- | --- |
+| `test_bawaan_terang` | Regresi default | Tanpa mengaktifkan apa pun, `gelap` bernilai `false` dan palet tetap terang |
+| `test_gelap_mengubah_warna` | Data | Palet gelap bernilai `#111827`, `#1f2937`, `#f9fafb` |
+| `test_kartu_mengikuti_tema_gelap` | Integrasi komponen | `NoteCard` ikut berubah tanpa disentuh |
+| `test_piksel_kartu_mengikuti_tema` | Hasil render | Piksel kartu yang digambar benar-benar berubah warna |
+| `test_aksen_tidak_berubah` | Invarian | Warna aksen sama di kedua tema |
+
+```qml
+import QtQuick
+import QtTest
+import Catatan
+
+TestCase {
+    id: testCase
+    name: "Tema"
+    when: windowShown
+    width: 360; height: 200; visible: true
+
+    Component { id: kartu; NoteCard { judul: "Judul"; isi: "Isi catatan"; width: 300 } }
+
+    function cleanup() { Theme.gelap = false }
+
+    function test_bawaan_terang() {
+        compare(Theme.gelap, false)
+        compare(Theme.latar, "#fafafa")
+    }
+    function test_gelap_mengubah_warna() {
+        Theme.gelap = true
+        compare(Theme.latar, "#111827")
+        compare(Theme.kartu, "#1f2937")
+        compare(Theme.teks, "#f9fafb")
+    }
+    function test_kartu_mengikuti_tema_gelap() {
+        var k = createTemporaryObject(kartu, testCase)
+        Theme.gelap = true
+        compare(k.color, Theme.kartu)
+        verify(k.color != Qt.color("#ffffff"))
+    }
+    function test_piksel_kartu_mengikuti_tema() {
+        var k = createTemporaryObject(kartu, testCase)
+        var terang = grabImage(k)
+        compare(terang.red(150, 6), 0xff)
+        Theme.gelap = true
+        var gelap = grabImage(k)
+        compare(gelap.red(150, 6), 0x1f)
+        compare(gelap.green(150, 6), 0x29)
+        compare(gelap.blue(150, 6), 0x37)
+    }
+    function test_aksen_tidak_berubah() {
+        var terang = Theme.aksen
+        Theme.gelap = true
+        compare(Theme.aksen, terang)
+    }
+}
+```
+
+**Urutan kerja dan hasil \[uji, Qt 6.4.2\]:**
+
+```bash
+qmltestrunner -import tests -input tests/tst_tema.qml        # (1) MERAH: sebelum patch 14.6.6
+# ... terapkan patch 14.6.6 ...
+qmltestrunner -import tests -input tests/tst_tema.qml        # (2) HIJAU
+qmltestrunner -import tests -input tests/tst_notecard.qml    # (3) tes lama tetap hijau
+```
+
+Fase **merah** (terhadap kode baseline): `Totals: 3 passed, 4 failed`. Pesan gagalnya menunjuk alasan yang benar:
+
+| Tes | Pesan gagal | Pembacaan |
+| --- | --- | --- |
+| `test_bawaan_terang` | aktual `undefined`, diharapkan `false` | Properti `gelap` belum ada |
+| `test_gelap_mengubah_warna` | aktual `#fafafa`, diharapkan `#111827` | Palet gelap belum ada |
+| `test_kartu_mengikuti_tema_gelap` | `verify()` bernilai `FALSE` | Kartu tetap putih |
+| `test_piksel_kartu_mengikuti_tema` | aktual `255`, diharapkan `31` | Piksel hasil render masih putih |
+| `test_aksen_tidak_berubah` | **lulus** sebelum fitur ada | Tes invarian dan regresi boleh hijau sejak awal |
+
+Fase **hijau** (setelah patch): `tst_tema` menghasilkan `Totals: 7 passed, 0 failed` dan tes lama `tst_notecard` tetap `5 passed, 0 failed`. Tujuh adalah lima fungsi tes ditambah `initTestCase` dan `cleanupTestCase`.
+
+**Pelajaran dari eksperimen: keadaan singleton bocor antar tes.** `Theme` adalah singleton, jadi `Theme.gelap = true` di satu tes **masih berlaku** di tes berikutnya. Itulah fungsi `cleanup()`, yang dijalankan setelah setiap fungsi tes. Saya menghapusnya untuk melihat akibatnya **\[uji\]**: hasilnya `Totals: 5 passed, 2 failed`. `test_aksen_tidak_berubah` (yang berurutan lebih dulu, sebab fungsi tes berjalan menurut abjad) meninggalkan `gelap = true`, sehingga `test_bawaan_terang` gagal (aktual `true`, diharapkan `false`) dan `test_piksel_kartu_mengikuti_tema` gagal (aktual `31`, diharapkan `255`). Tes yang bergantung pada urutan seperti ini adalah penyebab «hijau di komputer saya, merah di CI».
+
+**Bedah:**
+
+- `when: windowShown` dan `visible: true`: tes yang menggambar butuh jendela nyata; pada platform `offscreen` dengan backend software hal ini bekerja **\[uji\]**.
+- `createTemporaryObject(kartu, testCase)`: objek dibuat dari `Component` dan dibersihkan otomatis seusai tes.
+- `compare(k.color, Theme.kartu)` memeriksa **binding**; `grabImage(k)` lalu `red(150, 6)` memeriksa **hasil render**. Keduanya perlu: yang pertama menangkap salah sambung, yang kedua menangkap «benar di properti tetapi tidak tergambar».
+- Titik `(150, 6)` dipilih di **area isian kartu yang solid**: tengah lebar (kartu 300 piksel) dan di dalam margin atas 12 piksel, di atas teks judul (geometri `NoteCard.qml`, 14.6.0). Hindari titik di tepi atau di atas teks, karena antialiasing menghasilkan warna campuran.
+- `0xff` untuk putih terang; `0x1f`, `0x29`, `0x37` adalah `#1f2937` dalam heksadesimal.
+
+**Celah yang masih ada.** Kait `--gelap` di `Main.qml` **tidak** dicakup tes otomatis; ia hanya dibuktikan secara manual lewat harness terisolasi (14.6.5). Mengotomatiskannya butuh harness plus tiruan model di dalam tes. Mencatat celah ini di catatan review (14.6.8) lebih jujur daripada diam.
+
+**Opsi lain untuk membuktikan fitur:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Tes Qt Quick Test seperti di atas | Otomatis, cepat, mudah diulang | Hanya komponen yang dapat diimpor tes | Selalu, untuk logika dan tampilan komponen |
+| Harness terisolasi (14.6.5) | Menjalankan `Main.qml` asli | Manual kecuali ditulis menjadi tes | Menutup celah titik masuk |
+| Gambar acuan (screenshot emas) | Menangkap seluruh tampilan | Rapuh terhadap font dan platform **\[belum diuji lokal\]** | Tampilan yang sangat stabil |
+| Pemeriksaan manual | Paling cepat untuk sekali pakai | Tidak berulang | Hanya pelengkap |
+
+**Praktik terbaik:**
+
+- Jalankan tes baru **sebelum** fitur dan pastikan gagalnya karena **alasan yang benar**.
+- Jalankan **semua** tes (lama dan baru), bukan hanya yang baru.
+- Beri `cleanup()` untuk setiap keadaan global atau singleton yang diubah tes.
+- Uji perilaku dari beberapa sudut: data, integrasi, hasil render, dan invarian.
+- Pilih titik piksel di area solid; catat mengapa koordinat itu dipilih.
+- Catat celah yang tidak tercakup tes.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Tes baru hijau sebelum fitur ada | Menguji hal yang salah atau terlalu longgar | Pastikan ada tes yang merah di awal (kecuali invarian) **\[uji\]** |
+| Tes gagal karena salah ketik atau salah impor | Gagal karena alasan yang salah | Baca pesan gagal; ia harus menyebut ketiadaan fitur |
+| Hasil tes bergantung urutan | Singleton atau keadaan global bocor | `cleanup()` **\[uji\]** |
+| Tes piksel sesekali gagal | Titik di tepi atau di atas teks | Titik di area solid **\[uji\]** |
+| Hanya menjalankan tes baru | Mengira tes lama tak terpengaruh | Jalankan semua dan bandingkan dengan baseline |
+| Fitur titik masuk tidak ada tesnya | Hanya komponen yang diuji | Catat celahnya atau tulis harness |
+
+**Referensi:** [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html) · [TestCase QML Type](https://doc.qt.io/qt-6/qml-qttest-testcase.html)
+
+---
+
+### 14.6.8 Dokumentasi dan review
+
+*Patch belum selesai sampai orang lain dapat memahaminya tanpa bertanya kepada Anda.*
+
+**Apa dan mengapa.** Butir kedelapan kurikulum: dokumentasi (catatan investigasi, pesan commit, deskripsi patch) dan review (diri sendiri lebih dulu, baru pemilik proyek). Tujuannya satu: patch yang **dapat diterima**, bukan hanya patch yang berjalan di komputer Anda.
+
+**Konsep dan filosofi.** Tiga pembaca menunggu hasil kerja Anda: Anda sendiri tiga bulan lagi, pemelihara yang meninjau, dan orang yang kelak menelusuri riwayat dengan `git log` (14.5.5). Masing-masing membutuhkan **mengapa**, bukan hanya apa; apa-nya sudah ada di diff.
+
+**Catatan investigasi.** Templat kurikulum (tujuan fitur; di mana data berasal; di mana UI terkait; titik ekstensi terdekat; risiko; rencana tes) saya lengkapi dengan baseline, keputusan, dan hasil. Isi nyata dari lab, seluruhnya berasal dari subbagian 14.6.1 sampai 14.6.7:
+
+```markdown
+# Catatan investigasi: opsi tema gelap (--gelap)
+
+**Tujuan fitur.** Aplikasi dapat dijalankan dengan `--gelap` dan menampilkan palet gelap; tanpa argumen
+tampilan tidak berubah.
+
+**Baseline.** Commit 858bb5f; Qt 6.4.2, offscreen dan software; tes 5 lulus; lint 6 peringatan (semuanya
+di Main.qml); Main.qml dan NoteCard.qml tidak sesuai qmlformat sejak awal.
+
+**Di mana data berasal.** Seluruh warna dari singleton `qml/Theme.qml`. Tidak ada warna literal di berkas
+lain (`rg -n '"#[0-9a-fA-F]{3,8}"' qml` hanya menemukan Theme.qml).
+
+**Di mana UI terkait.** `qml/NoteCard.qml` (6 baris memakai Theme) dan `qml/Main.qml` (3 baris).
+
+**Titik ekstensi terdekat.** Properti baru di `Theme` (anak tangga 2). Argumen dibaca dari QML lewat
+`Qt.application.arguments`; C++ tidak disentuh.
+
+**Kandidat ditolak.** (B) menyalin komponen: 52 baris duplikat. (C) properti warna di NoteCard: mengubah
+antarmuka dan menyentuh 9 baris pemakai Theme.
+
+**Risiko.** Warna literal di luar Theme akan lolos dari tema (diperiksa: tidak ada). Theme.gelap hanya
+ditetapkan saat startup. Belum ada kontrol UI dan belum persisten.
+
+**Rencana tes.** tests/tst_tema.qml (default, palet, kartu, piksel, invarian); tes lama tetap hijau;
+harness terisolasi untuk kait --gelap.
+
+**Hasil.** Merah 3 lulus dan 4 gagal, lalu hijau 7 dan 0; tes lama 5 dan 0; lint 6 menjadi 6; kode produksi
+2 berkas, +7 dan -3; git am pada klon bersih lulus.
+
+**Belum dicakup.** Kait --gelap di Main.qml tidak punya tes otomatis; tidak ada kontrol UI.
+```
+
+Pemeriksaan «tidak ada warna literal di luar Theme» menjawab risiko terbesar fitur ini dan dapat diulang oleh peninjau **\[uji\]**. Perhatikan bahwa catatan ini juga **mengakui celah** (tes otomatis untuk kait argumen, kontrol UI); itu lebih berguna bagi pemilik proyek daripada klaim «selesai».
+
+**Pesan commit** (nyata, dari lab):
+
+```text
+Tambahkan opsi tema gelap (--gelap)
+
+Theme kini punya properti gelap yang memilih palet. Main.qml menyalakannya
+bila aplikasi dijalankan dengan argumen --gelap. Palet terang tetap bawaan
+dan warna aksen tidak berubah.
+
+Tes: tests/tst_tema.qml (palet, kartu, dan piksel hasil render).
+```
+
+Baris pertama berbentuk perintah, pendek (36 karakter), dan menyebut fitur; badan menjelaskan **perubahan dan jaminannya** (default tetap, aksen tetap) serta tes. Format ini **mengikuti kebiasaan lab**; di proyek nyata, ikuti aturan commit proyek itu: Qt memakai templat dengan footer `Fixes:` dan `Pick-to:` (14.5.8), Quickshell memakai awalan `lingkup: pesan` (14.6.9). Membacanya **sebelum** menulis pesan adalah bagian dari menghormati proyek orang.
+
+**Pemeriksaan sebelum mengirim** (review diri). Semuanya dijalankan pada cabang fitur:
+
+| Pemeriksaan | Perintah | Hasil **\[uji\]** |
+| --- | --- | --- |
+| Tes lama | `qmltestrunner -import tests -input tests/tst_notecard.qml` | 5 lulus, 0 gagal |
+| Tes baru | `qmltestrunner -import tests -input tests/tst_tema.qml` | 7 lulus, 0 gagal |
+| Lint | `qmllint -I build qml/*.qml` (jumlah peringatan) | 6; sama dengan baseline |
+| Format | `qmlformat` pada tiap berkas dibanding isinya | `Theme.qml` rapi; `Main.qml` tak sesuai sejak awal, jadi tidak diformat ulang |
+| Spasi berlebih | `git diff --check` | Bersih |
+| Ukuran | `git diff --stat master fitur/tema-gelap` | 3 berkas, 53 penambahan, 3 penghapusan |
+| Berkas yang terlacak | `git status` dan `git ls-files` | Bersih; tanpa `build/` |
+| Aplikasi sungguhan | Bangun ulang; jalankan dengan `--gelap` | `exit=124` (hidup), tanpa peringatan |
+| Kait argumen | Harness terisolasi (14.6.5) | `#fafafa` tanpa argumen; `#111827` dengan `--gelap` |
+| Patch mandiri | `git format-patch`, lalu `git am` di klon bersih (di bawah) | Terapan; tes lulus |
+
+**Mengemas dan membuktikan bahwa patch mandiri:**
+
+```bash
+git switch -c fitur/tema-gelap
+git add qml/Main.qml qml/Theme.qml tests/tst_tema.qml
+git commit                                   # pesan seperti di atas
+git format-patch -1 -o /tmp/patch
+git clone --branch master . /tmp/bersih && cd /tmp/bersih
+git am /tmp/patch/0001-*.patch
+qmltestrunner -import tests -input tests/tst_tema.qml
+```
+
+Hasil **\[uji\]**: berkas `0001-Tambahkan-opsi-tema-gelap-gelap.patch` (tanda kurung dan tanda hubung pada judul diratakan menjadi `-`). Kepalanya memuat `Subject: [PATCH] Tambahkan opsi tema gelap (--gelap)`, badan pesan, ringkasan `3 files changed, 53 insertions(+), 3 deletions(-)`, dan `create mode 100644 tests/tst_tema.qml`. `git am` pada klon bersih menerapkannya tanpa konflik, dan tes lama maupun baru lulus (5 dan 7). Inilah bukti bahwa patch tidak bergantung pada berkas yang hanya ada di mesin Anda (misalnya harness atau `build/`).
+
+**Deskripsi untuk pemilik proyek** (templat, isi nyata disingkat):
+
+```text
+Apa     : opsi --gelap yang memilih palet gelap.
+Mengapa : satu-satunya sumber warna adalah Theme; menambah properti di sana mencakup semua pemakai.
+Diuji   : tes baru (7 lulus) dan tes lama (5 lulus); lint 6 sama dengan baseline; git am di klon bersih.
+Dampak  : tanpa argumen tidak ada perubahan; antarmuka Theme hanya bertambah satu properti.
+Tidak diubah: NoteCard.qml, C++, format berkas lain.
+Celah   : kait --gelap tidak punya tes otomatis; tidak ada kontrol UI maupun penyimpanan.
+Susulan : kontrol UI dan penyimpanan pilihan (patch terpisah bila diminta).
+```
+
+**Review diri sebagai pemeriksa.** Baca `git diff` seolah bukan Anda yang menulis: adakah baris yang tidak langsung melayani tujuan? Adakah nama yang membingungkan? Bagaimana bila `--gelap` diberikan dua kali atau bersama argumen lain (`includes` tetap benar)? Apa yang terjadi bila `Theme.gelap` diubah saat berjalan (binding memperbarui semua warna, tetapi belum ada kontrolnya)? Pertanyaan yang tak terjawab menjadi bagian «Celah» atau «Risiko».
+
+**Dokumentasi pengguna.** Proyek lab tidak punya README atau teks bantuan, jadi opsi `--gelap` dijelaskan di pesan commit dan deskripsi. Bila proyek asing punya README atau keluaran `--help`, tambahkan satu baris di sana, di commit yang sama atau terpisah mengikuti kebiasaan proyek.
+
+**Opsi lain untuk mengirim perubahan:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Berkas patch (`git format-patch`) | Mandiri; dapat dilampirkan dan diuji dengan `git am` | Peninjau harus menerapkannya | Proyek yang menerima patch lewat surel atau lampiran |
+| Pull request | Peninjauan di antarmuka web | Bergantung pada platform | Proyek di GitHub atau GitLab |
+| Gerrit (Qt, 14.5.8) | Proses peninjauan ketat | Perlu akun dan perjanjian | Perubahan ke Qt **\[belum diuji lokal\]** |
+| Lampiran pada laporan bug | Cocok untuk perbaikan kecil | Tidak menggantikan review | Proyek yang menyarankannya |
+
+**Praktik terbaik:**
+
+- Tulis catatan investigasi **selama** bekerja; menyusunnya sesudahnya memaksa Anda menebak.
+- Bukti, bukan klaim: sertakan angka (lulus, gagal, jumlah peringatan, ukuran diff).
+- Akui celah dan risiko di catatan; pemilik proyek menghargainya.
+- Baca aturan kontribusi dan gaya commit proyek **sebelum** menulis pesan.
+- Buktikan bahwa patch mandiri dengan `git am` pada klon bersih.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| «Cuma jalan di komputer saya» | Patch bergantung pada berkas lokal | `git am` di klon bersih dan jalankan tes **\[uji\]** |
+| Pemilik tidak paham alasan perubahan | Pesan commit hanya «fix» atau «tambah» | Jelaskan **mengapa** dan jaminan yang dijaga |
+| Review mundur berkali-kali | Celah dan risiko tidak diungkapkan | Bagian «Celah» dan «Risiko» yang jujur |
+| Gaya commit ditolak | Tidak membaca aturan proyek | Baca `CONTRIBUTING` dulu (14.6.9) |
+| Nama berkas patch aneh | `git format-patch` meratakan karakter judul | Wajar; yang penting isinya |
+
+**Referensi:** [git format-patch](https://git-scm.com/docs/git-format-patch) · [git am](https://git-scm.com/docs/git-am) · [Qt Commit Policy](https://wiki.qt.io/Commit_Policy)
+
+---
+
+### 14.6.9 Studi kasus nyata: memetakan Quickshell *(TAMBAHAN)*
+
+*Peta yang baru terbukti pada proyek mainan harus diuji pada proyek yang bukan buatan Anda.*
+
+**Apa dan mengapa.** Kurikulum (Edisi Revisi, bagian 14.7) menyarankan mempelajari proyek pihak ketiga yang memakai QML untuk komponen shell seperti bar dan launcher di Wayland, misalnya Quickshell, sebagai latihan membaca kode dan menambah fitur sesuai Modul 14.6. Di sini saya **memetakan** (langkah 1 dan 2, ditambah membaca aturan kontribusi dari butir 8) tanpa membangun dan tanpa mengubah. Membangun Quickshell membutuhkan dependensi sistem yang tidak tersedia di sandbox, dan pemetaan baca-saja justru memperlihatkan kekuatan metodologi ini: hampir seluruh hasilnya datang dari `rg`, `git`, dan membaca dokumen proyek.
+
+**Perintah** (dari folder klon):
+
+```bash
+git clone --depth 1 --branch 0.2 https://github.com/quickshell-mirror/quickshell.git
+cd quickshell
+git log -1 --format='%h %ad %s' --date=short
+ls ; ls src
+rg --files -g '*.cpp' -g '*.hpp' -g '*.h' src | wc -l
+rg --files -g '*.qml' . | wc -l
+rg -o --no-filename 'URI [A-Za-z0-9_.]+' --glob 'CMakeLists.txt' src | sort -u | wc -l
+rg -n 'int main|int qs_main' src --glob '*.cpp'
+rg --files src | rg -i '/test'
+```
+
+**Hasil pemetaan \[uji\]** (cabang `0.2`, mirror GitHub):
+
+| Hal | Hasil |
+| --- | --- |
+| Versi | `a1a150f`, 2025-10-11, «version: bump to 0.2.1» |
+| Lapisan atas | `BUILD.md`, `CONTRIBUTING.md`, `README.md`, `CMakeLists.txt`, `Justfile`, `LICENSE`, `LICENSE-GPL`, `changelog`, `ci`, `cmake`, `assets`, berkas Nix (`flake.nix`, `default.nix`, `shell.nix`, `overlay.nix`), `quickshell.scm`, `src` |
+| Isi `src/` | `bluetooth`, `core`, `crash`, `dbus`, `debug`, `io`, `ipc`, `launch`, `main.cpp`, `services`, `ui`, `wayland`, `widgets`, `window`, `x11`, ditambah `build` dan `CMakeLists.txt` |
+| Ukuran | 337 berkas C++ dan header, **16** berkas QML, 43 berkas `CMakeLists.txt` |
+| Modul QML | **26** URI unik: `Quickshell`, `.Bluetooth`, `.DBusMenu`, `.Hyprland`, `.I3`, `.Io`, `.Services.` (`Greetd`, `Mpris`, `Notifications`, `Pam`, `Pipewire`, `SystemTray`, `UPower`), `.Wayland`, `.Widgets`, `.X11`, serta modul berawalan garis bawah (`_Ipc`, `_FocusGrab`, `_Window`, dan sejenisnya) |
+| Registrasi tipe | `QML_ELEMENT` 91, `QML_NAMED_ELEMENT` 30, `QML_SINGLETON` 30, `QML_UNCREATABLE` 39, `QML_ATTACHED` 5, `QML_EXTENDED` 0, `QML_FOREIGN` 0 |
+| Titik masuk | `src/main.cpp:3` meneruskan ke `qs::launch::main`, yang didefinisikan di `src/launch/main.cpp:104` |
+| Tes | 26 berkas di folder `test/`: tes C++ (mis. `src/window/test/windowattached.cpp`, `popupwindow.cpp`) dan berkas QML manual (mis. `src/bluetooth/test/manual/test.qml`, `src/wayland/hyprland/test/manual/*.qml`) |
+| Catatan rilis | `changelog/v0.1.0.md`, `v0.2.0.md`, `v0.2.1.md` |
+
+**Cara membacanya:**
+
+- **Toolkit, bukan aplikasi.** 337 berkas C++ berbanding 16 berkas QML: fitur ditambahkan sebagai tipe C++ ber-makro registrasi di modul yang tepat; QML di repositori hanyalah contoh dan tes manual. Peta untuk proyek seperti ini harus berpusat pada **modul**, bukan pada `Main.qml`.
+- **Modul yang berdiri sendiri.** 26 URI berarti 26 «pintu». Tugas pertama menambah fitur adalah memilih modul yang tepat; modul berawalan garis bawah tampaknya internal (dugaan dari penamaan, belum saya periksa di dokumentasi).
+- **Registrasi.** Makro `QML_ELEMENT` dan `QML_NAMED_ELEMENT` mendominasi, dengan 30 singleton dan 5 tipe terlampir. **Nol** `QML_EXTENDED` dan `QML_FOREIGN`: anak tangga 6 dari 14.6.4 tidak dipakai; ekstensi di proyek ini berarti tipe atau modul baru, atau properti tambahan pada kelas yang ada.
+- **Dokumentasi di dalam modul.** Tiap modul membawa `module.md` (mis. `src/services/mpris/module.md`), dan dokumentasi API dihasilkan dari komentar dokumen pada source.
+- **Pola properti.** Contoh di `src/services/mpris/player.hpp:90`: `Q_PROPERTY(bool canControl READ default NOTIFY canControlChanged BINDABLE bindableCanControl);` yaitu properti bindable Qt 6 (14.1). Menambah properti berarti **mengikuti pola ini**, bukan menciptakan gaya baru.
+
+**Aturan kontribusi** (dibaca dari `CONTRIBUTING.md`, diparafrasekan; **\[uji\]**):
+
+| Bagian | Isi |
+| --- | --- |
+| Format | Memakai `clang-format`, ditambah daftar preferensi gaya yang tidak tertangkap `clang-format` |
+| Linter | Semua kontribusi harus lulus linter; menjalankannya memerlukan menonaktifkan precompiled header dan menyertakan jalur tes |
+| Tes | Tulis tes bila fitur kompleks atau mudah rusak; tes yang lulus sebelum perubahan harus tetap lulus |
+| Dokumentasi | Anotasi dengan komentar dokumen pada `Q_PROPERTY` dan `Q_INVOKABLE`; dokumentasi sebagian besar dihasilkan dari source |
+| Commit | Bentuk `lingkup[!]: pesan` (mis. `core`, `service/mpris`); tanda `!` untuk perubahan yang merusak API; susun ulang (squash atau rebase) agar riwayat mudah dicari |
+| Mengirim | Pull request di GitHub, meminta akun di server git mereka, atau mengirim patch atau bundel git lewat surel |
+| Bantuan | Ruang obrolan pengembangan proyek; disarankan bertanya sejak dini |
+
+Bandingkan dengan Qt (14.5.8): Qt memakai Gerrit dan footer `Fixes:`, `Pick-to:`, dan `Change-Id:`; Quickshell memakai awalan `lingkup: pesan` dan menerima pull request. **Satu perubahan yang sama ditulis berbeda menurut proyeknya**; itulah alasan butir «baca aturan proyek dulu».
+
+**Rencana menerapkan metodologi** (contoh: menambah satu properti baca-saja pada pemutar media; **\[belum diuji lokal\]** karena tidak dibangun):
+
+1. **Jalankan**: ikuti `BUILD.md`; bangun; jalankan tes yang ada; catat baseline (14.6.1).
+2. **Petakan**: `rg -n 'class MprisPlayer' src/services/mpris` menemukan deklarasi di `player.hpp:87`; modul `Quickshell.Services.Mpris` berisi `player.*`, `watcher.*`, definisi D-Bus (`*.xml`), dan `module.md` **\[uji\]**.
+3. **Telusuri**: jejak impor `QML_IMPORT_TRACE=1` pada konfigurasi QML yang minimal (14.6.3).
+4. **Titik ekstensi**: properti baru pada `MprisPlayer` mengikuti pola `BINDABLE` yang sudah ada; ini perubahan tambahan, bukan penggantian (14.6.4).
+5. **Terisolasi**: konfigurasi QML kecil yang hanya memuat modul itu (14.6.5).
+6. **Patch kecil**: ikuti `clang-format`; satu properti dengan pola yang sama; komentar dokumen (14.6.6).
+7. **Tes**: tes C++ bila fitur kompleks, sesuai aturan proyek (14.6.7).
+8. **Dokumentasi dan review**: pesan `service/mpris: ...`, kirim lewat pull request, lengkapi catatan investigasi (14.6.8).
+
+**Opsi lain untuk berlatih pada proyek nyata:**
+
+| Cara | Kelebihan | Kekurangan | Kapan |
+| --- | --- | --- | --- |
+| Memetakan saja (ini) | Cepat; tanpa dependensi | Tidak ada bukti perilaku | Memilih proyek atau modul |
+| Membangun dan menjalankan tes | Baseline nyata | Memerlukan dependensi sistem | Sebelum mengubah apa pun |
+| Memperbaiki isu kecil yang berlabel pemula | Mendapat umpan balik pemilik | Perlu waktu dan akun | Latihan akhir kurikulum |
+| Menulis modul sendiri di luar repositori | Tidak bergantung pada penerimaan | Tidak melatih proses review | Fitur khusus pribadi |
+
+**Praktik terbaik:**
+
+- Baca `README`, `BUILD`, dan `CONTRIBUTING` **sebelum** membaca kode.
+- Tentukan **jenis proyek** (aplikasi atau toolkit) dari perbandingan C++ dan QML; itu menentukan bentuk peta.
+- Cari **pola yang sudah ada** untuk hal yang akan Anda tambahkan (di sini properti bindable) dan tiru, bukan menciptakan ulang.
+- Periksa berkas lisensi (di sini `LICENSE` dan `LICENSE-GPL`) sebelum memakai ulang kode.
+- Pada proyek yang belum Anda bangun, tandai klaim perilaku sebagai **\[belum diuji lokal\]**.
+
+**Kesalahan umum dan solusi:**
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| Mencari `Main.qml` sebagai titik masuk | Proyek adalah toolkit C++ | Mulai dari `src/main.cpp` dan modul |
+| Menambah fitur dengan gaya sendiri | Tidak membaca pola dan aturan proyek | Ikuti pola yang ada dan `CONTRIBUTING.md` |
+| Pesan commit gaya Qt dikirim ke proyek lain | Aturan commit berbeda per proyek | Baca bagian «Commits» proyek itu |
+| Menganggap tiap proyek memakai `QML_EXTENDED` | Anak tangga 6 tidak universal | Hitung makro registrasi dulu **\[uji\]** |
+| Mengklaim «sudah teruji» tanpa membangun | Hanya membaca | Tandai **\[belum diuji lokal\]** |
+
+**Referensi:** [Quickshell (mirror GitHub)](https://github.com/quickshell-mirror/quickshell) · [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html)
+
+---
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| Proyek asing | Kode yang tidak Anda tulis, dengan pemilik dan aturan yang bukan milik Anda |
+| Baseline | Keadaan terukur sebelum perubahan: bangun, jalan, tes, jumlah peringatan lint, status format |
+| Definisi selesai | Daftar syarat penerimaan yang ditulis **sebelum** menulis kode |
+| Titik ekstensi | Tempat perilaku atau tampilan dapat ditambah tanpa membongkar logika yang ada |
+| Tangga invasivitas | Urutan titik ekstensi dari yang tidak menyentuh kode pemilik sampai yang mengubah logikanya |
+| Operasi sekecil mungkin | Prinsip 14.1: menambah kemampuan dengan perubahan paling kecil |
+| Contoh minimal terisolasi | Program terkecil yang masih memperlihatkan perilaku; untuk QML, dijalankan dengan `qml` |
+| Harness | Kode pengait buatan Anda, di luar proyek, yang memuat komponen proyek |
+| Tiruan (mock) | Pengganti sebuah batas (mis. model C++) dengan kontrak yang sama |
+| `QML_IMPORT_TRACE` | Variabel lingkungan yang mencetak jejak impor modul |
+| Merah, hijau | Tes ditulis lebih dulu dan gagal karena alasan yang benar, lalu dibuat lulus |
+| Tes invarian | Tes yang memastikan sesuatu **tidak** berubah; boleh hijau sejak awal |
+| Kebocoran keadaan | Keadaan global atau singleton yang tertinggal antar tes; diatasi dengan `cleanup()` |
+| Patch kecil dan terfokus | Satu tujuan, default tidak berubah, antarmuka hanya bertambah, tanpa format ulang, tanpa peringatan lint baru |
+| `git format-patch` dan `git am` | Membuat patch mandiri, dan menerapkannya di klon bersih untuk membuktikannya |
+| Catatan investigasi | Dokumen tujuan, sumber data, UI, titik ekstensi, risiko, tes, hasil, dan celah |
+| Peringatan lint baseline | Jumlah peringatan sebelum perubahan; patch tidak boleh menambahnya |
+| Aturan kontribusi proyek | `CONTRIBUTING` dan sejenisnya: format, gaya commit, tes, cara mengirim |
+| Toolkit dan aplikasi | Dibedakan dari perbandingan C++ dan QML; menentukan bentuk peta |
+| Celah | Hal yang belum dicakup tes atau patch, diakui secara terbuka |
+
+### Latihan 15 menit (dari kurikulum)
+
+**Tugas.** Pilih proyek QML sumber terbuka kecil. Tambahkan satu fitur kecil (misalnya opsi tema tambahan) lengkap dengan tes dan catatan investigasi. Hasilkan patch yang rapi.
+
+**Contoh jawaban:** seluruh Modul 14.6 adalah jawabannya, pada proyek lab `Catatan`. Gunakan rubrik di bawah untuk menilai latihan Anda sendiri; kolom kanan berisi hasil pada lab sebagai pembanding **\[uji\]**.
+
+| Kriteria | Cara memeriksa | Hasil pada lab |
+| --- | --- | --- |
+| Baseline tercatat | Catatan baseline (14.6.1) | Commit `858bb5f`; tes 5 lulus; lint 6; format dicatat |
+| Definisi selesai tertulis | Lima kriteria penerimaan | Ada, sebelum kode |
+| Titik ekstensi dipilih dengan alasan | Tangga 8 anak tangga dan tiga kandidat | Properti di `Theme` (kandidat A) |
+| Tes merah, lalu hijau | Log kedua fase | 3 lulus dan 4 gagal, lalu 7 dan 0 |
+| Tes lama tetap hijau | Jalankan semua tes | `tst_notecard`: 5 dan 0 |
+| Patch kecil | `git diff --stat` | Kode produksi 2 berkas, +7 dan -3 |
+| Lint tidak bertambah | Hitung peringatan sebelum dan sesudah | 6 menjadi 6 |
+| Format mengikuti gaya setempat | `qmlformat` pada baseline | Tidak ada format ulang |
+| Patch mandiri | `git am` di klon bersih, lalu tes | Lulus |
+| Catatan investigasi dan celah | Dokumen | Ada, termasuk celah kait `--gelap` |
+
+**Kebiasaan lemah dan perbaikannya:**
+
+| Kebiasaan lemah | Perbaikan |
+| --- | --- |
+| Mulai mengubah kode sebelum menjalankan proyek | Baseline dulu (14.6.1) |
+| Menyalin komponen menjadi varian | Cari titik ekstensi yang membuat satu salinan cukup (14.6.4) |
+| Tes yang tidak pernah merah | Jalankan sebelum patch dan baca alasan gagalnya (14.6.7) |
+| Memformat ulang berkas yang tidak rapi | Ikuti gaya setempat; format hanya kode baru (14.6.6) |
+| Mengirim tanpa catatan dan celah | Catatan investigasi dan deskripsi jujur (14.6.8) |
+
+**Tantangan opsional:** (1) tambahkan kontrol UI untuk mengganti tema saat berjalan dan simpan pilihannya dengan `QSettings`, sebagai **patch terpisah** dari patch ini; (2) otomatiskan kait `--gelap` sebagai tes (harness ditambah tiruan model di dalam tes); (3) terapkan langkah 1 sampai 4 pada satu modul Quickshell pilihan Anda dan tulis catatan investigasinya.
+
+### Cek pemahaman, dengan jawaban
+
+1. **Mengapa contoh minimal terisolasi lebih cepat daripada men-debug langsung di aplikasi penuh?** Karena tidak ada kompilasi dan penautan C++, Anda mulai tepat dari titik yang relevan, keluarannya teks yang mudah diulang di skrip, tidak ada keadaan lain yang mengganggu, dan hasilnya dapat dilampirkan pada laporan bug. Pada lab: 0,07 sampai 0,08 detik lawan bangun ulang 2,4 sampai 4,0 detik **\[uji\]**; pada proyek besar selisihnya menit lawan detik.
+2. **Mengapa baseline dicatat sebelum mengubah kode?** Agar «saya merusaknya» dapat dibedakan dari «sudah rusak sejak awal», dan agar patch dapat dibuktikan tidak menambah beban: lint 6 sebelum dan sesudah, tes lama tetap hijau. Contoh baseline yang tidak hijau: `tst_button.qml` upstream, 19 lulus dan 1 gagal (14.5.7).
+3. **Apa itu tangga invasivitas, dan mengapa `Theme` dipilih?** Urutan titik ekstensi dari tanpa menyentuh kode pemilik sampai mengubah logikanya; pilih anak tangga terendah yang menutup kebutuhan semua pemakai. Seluruh warna berasal dari `Theme`, sehingga satu properti `gelap` di sana berlaku bagi semua: 7 baris ditambah dan 3 diubah pada 2 berkas, dibanding 52 baris duplikat bila komponen disalin **\[uji\]**.
+4. **Mengapa tes ditulis merah dulu, dan apa arti «gagal karena alasan yang benar»?** Tes yang tidak pernah merah mungkin menguji hal yang salah. Pesan gagalnya harus menunjuk ketiadaan fitur (`gelap` bernilai `undefined`, palet masih `#fafafa`, piksel `255` bukan `31`), bukan salah ketik atau salah impor. Tes invarian (aksen tidak berubah) boleh hijau sejak awal **\[uji\]**.
+5. **Mengapa tes tema membutuhkan `cleanup()`?** `Theme` adalah singleton, jadi `Theme.gelap = true` di satu tes masih berlaku di tes berikutnya. Tanpa `cleanup()`, hasilnya 5 lulus dan 2 gagal: `test_bawaan_terang` melihat `true` dan `test_piksel_kartu_mengikuti_tema` melihat piksel `31` **\[uji\]**.
+6. **Mengapa `Qt.application.arguments.indexOf(...)` tidak dipilih?** Bekerja, tetapi menaikkan peringatan `qmllint` dari 6 menjadi 7. `Array.from(...).includes(...)` lint-netral (tetap 6) dan satu baris; prinsipnya: patch tidak boleh menambah beban bagi pemilik **\[uji\]**.
+7. **Bagaimana membuktikan bahwa patch mandiri?** `git format-patch`, lalu `git am` pada klon bersih dari baseline, lalu jalankan tes. Itu membuktikan patch tidak bergantung pada berkas yang hanya ada di mesin Anda (harness, `build/`) **\[uji\]**.
+8. **Apa yang berbeda bila proyeknya Quickshell, bukan Catatan?** Ia toolkit C++ (337 berkas C++, 16 berkas QML), punya 26 modul, tidak memakai `QML_EXTENDED` dan `QML_FOREIGN`, mewajibkan linter, menggunakan commit `lingkup[!]: pesan`, dan menerima pull request. Peta berpusat pada modul, dan aturan proyek dibaca **sebelum** kode **\[uji\]**.
+
+### Jembatan ke modul berikutnya
+
+- **14.7:** peta keputusan modul Qt, modul terakhir Fase 14. Pertanyaan «modul mana untuk kebutuhan apa?» dijawab dengan peta repositori (14.5.1) dan pengalaman memetakan proyek nyata (14.6.9); tangga invasivitas membantu memilih antara memperluas yang ada dan menambah modul baru.
+
+### Catatan versi
+
+| Hal | Keterangan | Sumber |
+| --- | --- | --- |
+| `QQmlApplicationEngine::objectCreationFailed` | Tersedia dan dipakai pada 6.4.2 | **\[uji\]** |
+| `qt_add_qml_module` pada executable | Modul tertanam di biner; `build/Catatan/qmldir` berisi `prefer :/Catatan/` | **\[uji\]** |
+| `Qt.application.arguments` dan `Array.from(...).includes(...)` | Bekerja pada 6.4.2; `indexOf` langsung pada `QStringList` memunculkan peringatan `qmllint` 6.4.2 | **\[uji\]** |
+| Perilaku `qmllint` pada versi lebih baru | Belum diperiksa | **\[belum diuji lokal\]** |
+| `grabImage` dengan `red`, `green`, `blue` | Bekerja pada `offscreen` dan backend software 6.4.2 | **\[uji\]** |
+| `qmltestrunner -import` dengan `qmldir` di disk | Pola yang bekerja pada 6.4.2; `-import build` gagal (resource tertanam) | **\[uji\]** |
+| Urutan fungsi tes di Qt Quick Test | Terlihat menurut abjad pada 6.4.2 | **\[uji\]** |
+| Quickshell | Cabang `0.2`, versi 0.2.1 (2025-10-11); hitungan dan struktur dapat berbeda pada versi lain; tidak dibangun | **\[uji\]**, **\[belum diuji lokal\]** |
+| Seluruh uji | Qt 6.4.2, Ubuntu 24.04, `offscreen` dan software, `qmllint` dan `qmlformat` 6.4.2 | **\[uji\]** |
+
+### Referensi utama modul
+
+[QML Modules](https://doc.qt.io/qt-6/qtqml-modules-topic.html) · [Defining QML Types from C++](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html) · [QML Import Statements](https://doc.qt.io/qt-6/qtqml-syntax-imports.html) · [Qt Quick Test](https://doc.qt.io/qt-6/qtquicktest-index.html) · [TestCase QML Type](https://doc.qt.io/qt-6/qml-qttest-testcase.html) · [QML Coding Conventions](https://doc.qt.io/qt-6/qml-codingconventions.html) · [git format-patch](https://git-scm.com/docs/git-format-patch) · [git am](https://git-scm.com/docs/git-am) · [Quickshell (mirror GitHub)](https://github.com/quickshell-mirror/quickshell)
+
+---
+
+*Anda kini dapat masuk ke proyek yang bukan milik Anda, menambah fitur dengan perubahan sekecil mungkin, dan membuktikannya dengan tes dan catatan. Terus berevolusi.*
+
+**Status:** Modul 14.6 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.7 — Peta Keputusan Modul Qt**.
 
 > - **[⬆️ Ke Atas](#)**
 > - **[⬅️ Sebelumnya][sebelumnya]**
