@@ -18,7 +18,7 @@
 | 14.4 | Membangun Pustaka UI dan Design System | selesai (dokumen ini) |
 | 14.5 | Membaca dan Belajar dari Source Qt | selesai (dokumen ini) |
 | 14.6 | Menambah Fitur pada Proyek Asing (baru) | selesai (dokumen ini) |
-| 14.7 | Peta Keputusan Modul Qt (baru) | menunggu konfirmasi |
+| 14.7 | Peta Keputusan Modul Qt (baru) | selesai (dokumen ini) |
 
 </details>
 
@@ -7927,6 +7927,667 @@ Bandingkan dengan Qt (14.5.8): Qt memakai Gerrit dan footer `Fixes:`, `Pick-to:`
 *Anda kini dapat masuk ke proyek yang bukan milik Anda, menambah fitur dengan perubahan sekecil mungkin, dan membuktikannya dengan tes dan catatan. Terus berevolusi.*
 
 **Status:** Modul 14.6 selesai. Menunggu konfirmasi Anda untuk melanjutkan ke **Modul 14.7 — Peta Keputusan Modul Qt**.
+
+---
+
+## Modul 14.7 — Peta Keputusan Modul Qt
+
+Cara verifikasi modul ini: **\[uji\]** berarti saya jalankan di sandbox (Ubuntu 24.04, Qt 6.4.2 dari apt; sebagian memakai Qt 6.12.1 lewat PySide6), dengan layar virtual dan tanpa perangkat keras nyata. **\[dokumentasi\]** berarti bersumber dari dokumentasi atau halaman paket tanpa saya jalankan. Perintah khusus Arch belum diuji karena sandbox tidak memiliki pacman.
+
+### Daftar isi modul
+
+- 14.7.0 Lab: memeriksa keberadaan modul (TAMBAHAN)
+- 14.7.1 Lima langkah menilai modul baru
+- 14.7.2 Lisensi: LGPL, GPL, komersial, dan penautan
+- 14.7.3 Bobot dependensi, diukur (TAMBAHAN)
+- 14.7.4 Peta kebutuhan ke modul
+- 14.7.5 Grafik: Qt Charts dan Qt Graphs
+- 14.7.6 Posisi, sensor, media, dan perangkat
+- 14.7.7 Komunikasi antarproses
+- 14.7.8 Modul berat dan khusus
+- 14.7.9 Qt for Python
+- 14.7.10 Studi kasus: peta modul Quickshell (TAMBAHAN)
+- 14.7.11 Peta keputusan akhir Fase 14 (TAMBAHAN)
+- Penutup: terminologi, latihan, cek pemahaman, penutup fase, referensi
+
+### Audit singkat sebelum memulai
+
+Yang dibaca: entri «Modul 14.7 — Peta modul Qt lain dan cara memilih» di Kurikulum Edisi Revisi, judul 14.7 pada tabel status dokumen ini, dan janji yang dibuat Modul 14.1–14.6 untuk modul ini. Teks Fase 14 versi Anda untuk 14.7 tidak ada di percakapan ini; bila butirnya berbeda, kirim bagiannya agar saya selaraskan.
+
+| # | Lokasi | Temuan | Tindakan |
+| --- | --- | --- | --- |
+| 1 | Judul | Edisi Revisi dan tabel status memakai judul berbeda | Memakai judul tabel status, isi mengikuti Edisi Revisi |
+| 2 | Grafik dan bagan data | Qt Charts usang sejak Qt 6.10 | Graphs untuk proyek baru; Charts untuk merawat kode lama |
+| 3 | Lokasi dan sensor | Qt Location tidak ada paketnya di Ubuntu 24.04; sensor bisa tampak aktif padahal datanya palsu | Dibahas di 14.7.4 dan 14.7.6 |
+| 4 | Periksa lisensi | Daftar GPL pusat tidak memuat Charts; kolom lisensi paket Arch tidak per modul | Pemeriksaan berlapis di 14.7.2 |
+| 5 | Latihan | Belum ada ukuran selesai | Ditambah kriteria dan contoh jawaban |
+
+### Pembaruan daftar kurikulum Modul 14.7 (TAMBAHAN)
+
+Baris siap-tempel untuk README:
+
+```markdown
+#### Modul 14.7 — Peta modul Qt lain dan cara memilih
+- Lab: memeriksa keberadaan modul (CMake dan QML) (TAMBAHAN)
+- Lima langkah menilai modul baru, dengan kartu modul
+- Lisensi LGPL/GPL/komersial, penautan, pemeriksa lisensi
+- Bobot dependensi: pustaka, memori, proses (TAMBAHAN)
+- Peta kebutuhan ke modul dan contoh minimal
+- Studi kasus Quickshell; peta keputusan akhir Fase 14 (TAMBAHAN)
+```
+
+### Deskripsi konkret dan peran dalam kurikulum
+
+Peta singkat modul Qt di luar inti QML dan Qt Quick: kapan Anda perlu menyentuhnya, dan bagaimana menilainya sebelum bergantung padanya. Anda tidak diminta menghafal API-nya. Yang dilatih adalah cara mengambil keputusan, karena setiap modul baru membawa lisensi, paket yang harus terpasang di mesin pengguna, dan kadang proses tambahan. Ini modul penutup Fase 14.
+
+### Konsep kunci dan filosofi
+
+```text
+kebutuhan
+   |
+[1] baca ikhtisar modul
+[2] kenali tipe QML dan kelas C++ yang diekspos
+[3] buat contoh minimal di luar proyek
+[4] periksa batasan: lisensi, platform, bobot
+      tidak lolos -> modul lain, proses terpisah, atau tanpa fitur itu
+[5] integrasikan di balik antarmuka milik Anda
+```
+
+Tiga prinsip:
+
+- **Modul adalah dependensi, bukan fitur gratis.** Ia harus dipasang, dimuat, diperbarui, dan lisensinya dipatuhi.
+- **Periksa lisensi sebelum menulis kode**, bukan menjelang rilis, ketika mengganti modul sudah mahal.
+- **Bungkus modul di balik antarmuka Anda** (komponen dari Modul 5.1 atau tipe C++ dari Fase 10), supaya bisa diganti. Peralihan Charts ke Graphs adalah contoh nyatanya.
+
+### Hubungan dengan modul lain
+
+| Arah | Modul | Hubungan |
+| --- | --- | --- |
+| Dari | 14.1.9 dan 14.2.7 | Peta keputusan tipe dan item kustom: cek modul resmi sebelum menulis sendiri |
+| Dari | 14.3.6 | Lisensi pada penautan statis atau dinamis |
+| Dari | 14.4 | Controls, Quick 3D, Charts: pertimbangan lisensi dan biaya |
+| Dari | 14.5.1 | Peta repositori Qt untuk menemukan modul |
+| Dari | 14.6.9 | Memetakan proyek nyata (Quickshell) |
+| Ke | Jalur J0–J19 | Pendalaman JavaScript setelah jalur utama |
+
+### 14.7.0 Lab: memeriksa keberadaan modul (TAMBAHAN)
+
+**Apa dan mengapa.** Sebelum membaca API, pastikan modulnya ada pada versi Qt dan distro Anda. Modul di dokumentasi terbaru belum tentu ada di versi yang terpasang.
+
+Di Arch Linux:
+
+```bash
+pacman -Ss '^qt6-'            # daftar paket modul
+pacman -Si qt6-charts         # deskripsi dan dependensi
+pacman -Ql qt6-charts | grep -E 'qmldir|Config\.cmake'
+qmake6 -query QT_VERSION
+```
+
+Skrip `periksa_modul.sh`, yang tidak bergantung pada distro:
+
+```bash
+#!/usr/bin/env bash
+# Pakai: periksa_modul.sh <KomponenCMake> [ImporQML]
+komponen=$1; impor=$2
+cmake_dir="$(qmake6 -query QT_INSTALL_LIBS)/cmake"
+qml_dir="$(qmake6 -query QT_INSTALL_QML)"
+ada() { [[ -f $1 ]] && echo ada || echo TIDAK-ADA; }
+printf '%-18s cmake:%-10s' "$komponen" "$(ada "$cmake_dir/Qt6$komponen/Qt6${komponen}Config.cmake")"
+[[ -n $impor ]] && printf 'qml:%-10s %s' "$(ada "$qml_dir/${impor//.//}/qmldir")" "$impor"
+echo
+```
+
+Sebagian keluaran pada Qt 6.4.2 **\[uji\]**:
+
+```text
+Quick3D            cmake:ada       qml:ada        QtQuick3D
+Charts             cmake:ada       qml:ada        QtCharts
+Graphs             cmake:TIDAK-ADA qml:TIDAK-ADA  QtGraphs
+Location           cmake:TIDAK-ADA qml:TIDAK-ADA  QtLocation
+SerialPort         cmake:ada
+Bluetooth          cmake:ada       qml:TIDAK-ADA  QtBluetooth
+```
+
+Cara membaca: Graphs dan Location tidak tersedia di instalasi ini, sedangkan Serial Port dan Bluetooth hanya punya API C++ (tanpa modul QML).
+
+### 14.7.1 Lima langkah menilai modul baru
+
+| Langkah | Yang dicari | Tanda berhenti |
+| --- | --- | --- |
+| 1. Baca ikhtisar | Tujuan, contoh resmi, status (usang atau pratinjau teknologi) | Ditandai usang, padahal proyek Anda baru |
+| 2. Kenali tipe | Tipe QML dan kelas C++; apakah C++ wajib | Hanya ada API C++, proyek Anda hanya QML |
+| 3. Contoh minimal | Satu berkas yang jalan, di luar proyek | Tidak jalan di platform sasaran |
+| 4. Periksa batasan | Lisensi, platform, bobot | Lisensi bentrok atau bobot tidak sepadan |
+| 5. Integrasikan | Di balik komponen atau kelas Anda; CMake, paket, dokumentasi | Kode lain mulai memanggil modul langsung |
+
+Kartu modul, diisi untuk Qt Positioning:
+
+```text
+Modul        : Qt Positioning
+Kebutuhan    : posisi dari penerima GPS atau log NMEA
+Tipe QML     : PositionSource, PluginParameter
+Kelas C++    : QGeoPositionInfoSource, QGeoCoordinate
+CMake        : find_package(Qt6 REQUIRED COMPONENTS Positioning)
+Paket (Arch) : qt6-positioning
+Lisensi      : tidak ada di daftar khusus GPL (cek lagi halaman modul)
+Platform     : bergantung plugin sumber posisi yang tersedia
+Bobot        : +4 pustaka bersama, sekitar +1 MiB (14.7.3)
+Contoh       : posisi.qml + jalur.nmea, 5 posisi terbaca (14.7.6)
+Jangan pakai : bila koordinat hanya diketik pengguna; simpan sebagai angka
+```
+
+### 14.7.2 Lisensi: LGPL, GPL, komersial, dan penautan
+
+Ini ringkasan teknis, bukan nasihat hukum. Untuk produk yang didistribusikan, mintalah pendapat ahli hukum.
+
+| Pilihan | Artinya untuk aplikasi Anda |
+| --- | --- |
+| LGPLv3 (sebagian besar modul) | Kode Anda boleh tertutup bila syarat dipenuhi: pengguna dapat mengganti pustaka Qt, source Qt yang Anda pakai tersedia, teks lisensi dan pemberitahuan disertakan |
+| GPL (sebagian modul) | Aplikasi yang didistribusikan bersama modul itu harus tersedia di bawah GPL |
+| Komersial | Berbayar dari The Qt Company; kewajiban mengikuti kontrak |
+
+Bagi pengguna sumber terbuka, halaman lisensi Qt 6.12 mencantumkan modul khusus GPL berikut **\[dokumentasi\]**: Canvas Painter, CoAP, Graphs, gRPC, HTTP Server, Lottie, MQTT, Network Authorization, Qml Compiler, Quick 3D, Quick 3D Physics, Quick Timeline, Virtual Keyboard, dan Wayland Compositor. Halaman modul **Qt Charts** dan **Qt Data Visualization** (keduanya usang) juga menyebut GPL atau komersial, walau tidak masuk daftar pusat. Pelajarannya: selalu buka halaman modulnya.
+
+**Penautan** (janji Modul 14.3.6):
+
+- **Dinamis**, bawaan paket distro: pengguna bisa mengganti `libQt6*.so`. Ini jalur paling sederhana untuk memenuhi LGPL.
+- **Statis**: kewajiban bertambah. Anda harus memberi pengguna cara menautkan ulang dengan Qt versi mereka, dan aplikasi bisa ikut terkena LGPL.
+- **Perangkat tertutup** (tertanam): LGPLv3 menuntut pengguna dapat memasang pustaka yang dimodifikasi di perangkat tersebut.
+
+Cara memeriksa, berlapis: halaman modul (bagian Licenses), halaman lisensi pusat, lalu komponen pihak ketiga di dalam modul (misalnya Chromium pada WebEngine). Jangan mengandalkan kolom lisensi paket Arch: `qt6-graphs` mencantumkan GPL dan LGPL sekaligus, padahal modulnya khusus GPL **\[dokumentasi\]**.
+
+**Pemeriksa lisensi** (TAMBAHAN), `cek_lisensi.py`:
+
+```python
+#!/usr/bin/env python3
+"""Tandai modul Qt yang bagi pengguna sumber terbuka hanya GPL.
+Pakai: cek_lisensi.py --qml FOLDER --biner BERKAS [BERKAS ...]
+Alat bantu, bukan nasihat hukum."""
+import argparse, json, re, subprocess, sys
+
+GPL_PUSTAKA = ("CanvasPainter", "Charts", "Coap", "DataVisualization", "Graphs",
+               "Grpc", "HttpServer", "Bodymovin", "Mqtt", "NetworkAuth", "QmlCompiler",
+               "Quick3D", "QuickTimeline", "VirtualKeyboard", "WaylandCompositor")
+GPL_IMPOR = ("QtCharts", "QtDataVisualization", "QtGraphs", "QtQuick3D",
+             "QtQuick.Timeline", "QtQuick.VirtualKeyboard",
+             "QtWayland.Compositor", "Qt.labs.lottieqt")
+
+def qmake(kunci):
+    return subprocess.check_output(["qmake6", "-query", kunci], text=True).strip()
+
+def impor_qml(folder):
+    alat = qmake("QT_INSTALL_LIBEXECS") + "/qmlimportscanner"
+    hasil = subprocess.check_output(
+        [alat, "-rootPath", folder, "-importPath", qmake("QT_INSTALL_QML")], text=True)
+    return {m.get("name", "") for m in json.loads(hasil)}
+
+def pustaka(biner):
+    keluaran = subprocess.check_output(["ldd", biner], text=True)
+    return set(re.findall(r"libQt6(\w+)\.so", keluaran))
+
+p = argparse.ArgumentParser()
+p.add_argument("--qml")
+p.add_argument("--biner", nargs="*", default=[])
+a = p.parse_args()
+
+temuan = []
+for b in a.biner:
+    temuan += [f"pustaka tertaut  libQt6{n}  ({b})"
+               for n in sorted(pustaka(b)) if n.startswith(GPL_PUSTAKA)]
+if a.qml:
+    temuan += [f"impor QML        {n}"
+               for n in sorted(impor_qml(a.qml)) if n.startswith(GPL_IMPOR)]
+
+if temuan:
+    print("MODUL KHUSUS GPL DITEMUKAN:")
+    print("\n".join("  " + t for t in temuan))
+    sys.exit(1)
+print("Tidak ada modul dari daftar GPL. (Plugin saat jalan tidak terperiksa.)")
+```
+
+Hasil pada dua proyek kecil **\[uji\]**: proyek yang memakai `ChartView` ditandai lewat `impor QML QtCharts` dengan kode keluar 1; proyek Quick + Controls lolos dengan kode keluar 0.
+
+Ada jebakan penting: proyek Charts itu menautkan `Qt6::Charts` di CMake, tetapi `ldd` tidak menampilkannya. Tidak ada simbol C++ yang dipakai, sehingga linker membuang tautan itu, lalu QML memuat pluginnya saat jalan. Memeriksa biner saja akan meloloskannya. Baru setelah `main.cpp` memakai `QChart`, pustakanya muncul **\[uji\]**. Alat ini juga tidak menangkap plugin yang diaktifkan saat jalan, misalnya papan ketik virtual lewat `QT_IM_MODULE`.
+
+### 14.7.3 Bobot dependensi, diukur (TAMBAHAN)
+
+**Cara ukur.** Tiap berkas berisi `Window`, `Text`, dan satu objek dari modul yang diuji. Tiga detik setelah siap, dicatat jumlah proses, pustaka bersama yang termuat, dan PSS seluruh pohon proses. Angka adalah median tiga putaran di Qt 6.4.2 dengan layar virtual dan rendering CPU **\[uji\]**.
+
+| Isi | Proses | Pustaka bersama | libQt6 | Memori (PSS) |
+| --- | --- | --- | --- | --- |
+| Dasar (Window + Text) | 1 | 140 | 12 | 131 MiB |
+| Controls: Button | 1 | +9 | +3 | +6 MiB |
+| Positioning: PositionSource | 1 | +4 | +2 | +1 MiB |
+| Sensors: Accelerometer | 1 | +6 | +2 | +1 MiB |
+| Remote Objects (impor saja) | 1 | +3 | +2 | +1 MiB |
+| Multimedia: MediaPlayer + AudioOutput | 1 | +42 | +2 | +9 MiB |
+| Charts: ChartView | 1 | +4 | +3 | +7 MiB |
+| Quick 3D: satu kubus | 1 | +5 | +4 | +23 MiB |
+| Virtual Keyboard: InputPanel | 1 | +15 | +4 | +14 MiB |
+| Wayland Compositor (objek saja) | 1 | +3 | +1 | +2 MiB |
+| WebEngine: about:blank | 4 | +29 | +4 | +146 MiB |
+
+Angka mutlak akan berbeda di mesin Anda; bandingkan selisihnya. WebEngine menambah tiga proses dan lebih dari dua kali memori dasar. Multimedia menarik puluhan pustaka backend dan codec.
+
+**Menunda biaya.** Letakkan impor modul berat di berkas QML terpisah, lalu muat dengan `Loader`. Dengan `active: false`, tidak satu pun pustaka Quick 3D termuat; dengan `active: true`, bertambah 4 libQt6 dan sekitar 23 MiB **\[uji\]**.
+
+```qml
+Loader {
+    anchors.fill: parent
+    active: tampilkan3D          // false = modul 3D belum dimuat
+    source: "Tampilan3D.qml"     // berkas inilah yang mengimpor QtQuick3D
+}
+```
+
+### 14.7.4 Peta kebutuhan ke modul
+
+Nama paket adalah paket Arch **\[dokumentasi\]**. «Bukan khusus GPL» berarti modul tidak masuk daftar di 14.7.2; tetap buka halaman modulnya.
+
+| Kebutuhan | CMake dan impor QML | Paket Arch | Lisensi sumber terbuka | Tidak perlu bila |
+| --- | --- | --- | --- | --- |
+| Grafis 3D | Quick3D, QtQuick3D | qt6-quick3d | GPL | Tampilan 2D cukup |
+| Grafik data (baru) | Graphs, QtGraphs | qt6-graphs | GPL | Cukup beberapa batang dari Rectangle |
+| Grafik data (lama) | Charts, QtCharts | qt6-charts | GPL, usang | Proyek baru |
+| Konten web tertanam | WebEngineQuick, QtWebEngine | qt6-webengine | Bukan khusus GPL, membawa Chromium | Cukup membuka peramban lewat Qt.openUrlExternally |
+| Audio dan video | Multimedia, QtMultimedia | qt6-multimedia, qt6-multimedia-ffmpeg | Bukan khusus GPL; periksa codec | Tidak ada media |
+| Posisi | Positioning, QtPositioning | qt6-positioning | Bukan khusus GPL | Koordinat diketik pengguna |
+| Peta | Location, QtLocation | qt6-location | Bukan khusus GPL; ikuti syarat penyedia peta | Cukup menampilkan angka koordinat |
+| Sensor | Sensors, QtSensors | qt6-sensors | Bukan khusus GPL | Perangkat sasaran tanpa sensor |
+| Port serial | SerialPort, hanya C++ | qt6-serialport | Bukan khusus GPL | Tidak ada perangkat serial |
+| Bluetooth | Bluetooth, hanya C++ | qt6-connectivity | Bukan khusus GPL | Tidak ada perangkat Bluetooth |
+| IPC | DBus atau Network (C++); RemoteObjects | qt6-base, qt6-remoteobjects | Bukan khusus GPL | Satu proses sudah cukup |
+| Server Wayland sendiri | WaylandCompositor, QtWayland.Compositor | qt6-wayland | GPL | Anda hanya membuat klien atau shell |
+| Skrip Python | PySide6 | pyside6 | LGPL atau GPL; modul mengikuti lisensinya sendiri | Tim tidak memakai Python |
+| Papan ketik virtual | QtQuick.VirtualKeyboard | qt6-virtualkeyboard | GPL | Ada papan ketik fisik |
+
+### 14.7.5 Grafik: Qt Charts dan Qt Graphs
+
+Qt Charts usang sejak Qt 6.10 **\[dokumentasi\]**. Ada jebakan saat merawat kode lama: `ChartView` membutuhkan `QApplication`, bukan `QGuiApplication`. Dijalankan dengan `qml --apptype gui`, programnya langsung `Segmentation fault` (kode 139) di Qt 6.4.2 **\[uji\]**.
+
+Contoh Qt Graphs, merender tanpa galat di Qt 6.12.1 dengan `QGuiApplication` **\[uji\]**:
+
+```qml
+import QtQuick
+import QtGraphs
+
+Item {
+    width: 400; height: 300
+    GraphsView {
+        anchors.fill: parent
+        axisX: ValueAxis { max: 3 }
+        axisY: ValueAxis { max: 10 }
+        LineSeries {
+            XYPoint { x: 0; y: 1 }
+            XYPoint { x: 1; y: 4 }
+            XYPoint { x: 2; y: 3 }
+            XYPoint { x: 3; y: 8 }
+        }
+    }
+}
+```
+
+Warna garis bawaan sangat pucat pada hasil render, jadi atur warna seri atau tema sendiri. Qt Graphs tidak tersedia di Qt 6.4.2.
+
+### 14.7.6 Posisi, sensor, media, dan perangkat
+
+**Posisi dari berkas NMEA**, tanpa GPS. Lima posisi terbaca berurutan dan `valid` bernilai true **\[uji\]**.
+
+```qml
+import QtQuick
+import QtPositioning
+
+Item {
+    PositionSource {
+        name: "nmea"
+        PluginParameter { name: "nmea.source"; value: Qt.resolvedUrl("jalur.nmea") }
+        active: true
+        onPositionChanged: {
+            const k = position.coordinate
+            console.log(k.latitude.toFixed(4), k.longitude.toFixed(4),
+                        position.timestamp.toISOString())
+        }
+        onSourceErrorChanged: console.log("galat sumber:", sourceError)
+    }
+}
+```
+
+Isi `jalur.nmea` cukup beberapa pasang kalimat GGA dan RMC, misalnya:
+
+```text
+$GPGGA,030000.00,0612.0000,S,10648.0000,E,1,08,0.9,10.0,M,0.0,M,,*7C
+$GPRMC,030000.00,A,0612.0000,S,10648.0000,E,0.5,45.0,290926,,,A*7C
+```
+
+**Sensor: aktif belum tentu nyata.** Di sandbox tanpa sensor apa pun, `Accelerometer` tetap `active: true`, `connectedToBackend: true`, dan memancarkan 209 perubahan dalam 2 detik. `identifier`-nya `dummy.accelerometer`: datanya palsu dari plugin dummy **\[uji\]**. Periksa `identifier` sebelum mempercayai pembacaan.
+
+```qml
+Accelerometer {
+    id: akselerometer
+    active: true
+    readonly property bool palsu: identifier.startsWith("dummy.")
+}
+```
+
+**Media.** Pada Qt 6.4.2 Ubuntu, backend bawaan gagal memutar WAV dengan galat «Could not determine type of stream» walaupun plugin GStreamer base dan good terpasang; penyebabnya belum saya telusuri. Dengan `QT_MEDIA_BACKEND=ffmpeg`, berkas termuat dan `duration` terbaca 1500 ms; pemutaran suara tidak teruji karena tidak ada perangkat audio **\[uji\]**. Selalu tangani galatnya:
+
+```qml
+MediaPlayer {
+    id: pemutar
+    source: Qt.resolvedUrl("nada.wav")
+    audioOutput: AudioOutput {}
+    onDurationChanged: console.log("durasi ms:", pemutar.duration)
+    onErrorOccurred: (kode, teks) => console.warn("media:", kode, teks)
+}
+```
+
+**Port serial** diuji dengan sepasang port virtual:
+
+```bash
+socat pty,raw,echo=0,link=/tmp/ttyA pty,raw,echo=0,link=/tmp/ttyB &
+./serial /tmp/ttyA /tmp/ttyB
+```
+
+```cpp
+QSerialPort a, b;
+a.setPortName(app.arguments().at(1));
+b.setPortName(app.arguments().at(2));
+for (QSerialPort *p : {&a, &b}) {
+    p->setBaudRate(QSerialPort::Baud115200);
+    if (!p->open(QIODevice::ReadWrite)) { qCritical() << p->errorString(); return 1; }
+}
+QObject::connect(&b, &QSerialPort::readyRead, &app, [&] {
+    if (!b.canReadLine()) return;          // data bisa datang sepotong-sepotong
+    qInfo() << "B menerima" << b.readLine().trimmed();
+    b.write("PONG\n");
+});
+QObject::connect(&a, &QSerialPort::readyRead, &app, [&] {
+    if (!a.canReadLine()) return;
+    qInfo() << "A menerima" << a.readLine().trimmed();
+    app.quit();
+});
+a.write("PING\n");
+```
+
+PING dan PONG sampai, tetapi `QSerialPortInfo::availablePorts()` hanya mendaftar `/dev/ttyS0`: port virtual bisa dibuka lewat jalurnya walau tidak terdaftar **\[uji\]**. Jadi beri pengguna cara mengetik jalur port.
+
+**Bluetooth.** Tanpa BlueZ, Qt memberi peringatan dan `QBluetoothLocalDevice::allDevices()` berisi 0 adaptor **\[uji\]**. Perlakukan «tidak ada adaptor» sebagai keadaan normal di UI.
+
+### 14.7.7 Komunikasi antarproses
+
+| Pilihan | Cocok untuk | Perhatikan |
+| --- | --- | --- |
+| QLocalSocket | Dua proses milik Anda, protokol sendiri | Anda merancang format dan batas pesan |
+| Qt D-Bus | Integrasi layanan desktop Linux | Semua yang diekspor bisa dipanggil aplikasi lain di bus |
+| Qt Remote Objects | Berbagi objek Qt (properti, signal, slot) antarproses | Kedua sisi memakai berkas .rep yang sama |
+
+**QLocalSocket: batasi izin.** Tanpa opsi, soket dibuat berizin 755; dengan `UserAccessOption`, 700 **\[uji\]**.
+
+```cpp
+QLocalServer server;
+server.setSocketOptions(QLocalServer::UserAccessOption);
+server.listen(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/lab147.sock");
+```
+
+**D-Bus: ekspor seperlunya.**
+
+```cpp
+class Hitung : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.contoh.Hitung")
+public slots:
+    Q_SCRIPTABLE int tambah(int a, int b) { return a + b; }
+    void hapusSemua() { qWarning() << "hapusSemua() dipanggil dari luar"; }
+};
+
+// di main()
+Hitung h;
+auto bus = QDBusConnection::sessionBus();
+bus.registerObject("/Hitung", &h, QDBusConnection::ExportScriptableSlots);
+bus.registerService("org.contoh.Lab147");
+```
+
+```bash
+dbus-send --session --print-reply --dest=org.contoh.Lab147 \
+  /Hitung org.contoh.Hitung.tambah int32:2 int32:3       # int32 5
+```
+
+Dengan `ExportScriptableSlots`, panggilan ke `hapusSemua` ditolak (`UnknownMethod`). Dengan `ExportAllSlots`, panggilan itu benar-benar dijalankan **\[uji\]**.
+
+**Remote Objects.**
+
+```text
+class Penghitung
+{
+    PROP(int nilai=0 READONLY)
+    SLOT(void naik())
+}
+```
+
+```cpp
+// proses pemilik data
+class Penghitung : public PenghitungSimpleSource {
+    Q_OBJECT
+public slots:
+    void naik() override { setNilai(nilai() + 1); }
+};
+QRemoteObjectHost host(QUrl("local:lab147-ro"));
+Penghitung sumber;
+host.enableRemoting(&sumber);
+
+// proses pemakai
+QRemoteObjectNode node;
+node.connectToNode(QUrl("local:lab147-ro"));
+std::unique_ptr<PenghitungReplica> r(node.acquire<PenghitungReplica>());
+if (r->waitForSource(3000))
+    r->naik();
+```
+
+```cmake
+set(CMAKE_INCLUDE_CURRENT_DIR ON)
+find_package(Qt6 REQUIRED COMPONENTS Core RemoteObjects)
+add_executable(ro ro.cpp)
+qt6_add_repc_merged(ro penghitung.rep)
+target_link_libraries(ro PRIVATE Qt6::Core Qt6::RemoteObjects)
+```
+
+Replika naik dari 0 ke 3 lewat proses lain **\[uji\]**. Tanpa `CMAKE_INCLUDE_CURRENT_DIR`, build di Qt 6.4.2 gagal karena `rep_penghitung_merged.h` tidak ditemukan **\[uji\]**. Contoh ini tanpa autentikasi; jangan membuka alamat `tcp:` di jaringan yang tidak Anda percayai.
+
+### 14.7.8 Modul berat dan khusus
+
+**Quick 3D.** Satu kubus sudah cukup untuk memastikan rantai render bekerja. Hasil tangkapan: piksel tengah berwarna kemerahan, pojok hitam **\[uji\]**.
+
+```qml
+View3D {
+    anchors.fill: parent
+    environment: SceneEnvironment { backgroundMode: SceneEnvironment.Color; clearColor: "black" }
+    PerspectiveCamera { z: 300 }
+    DirectionalLight { }
+    Model {
+        source: "#Cube"
+        eulerRotation: Qt.vector3d(30, 45, 0)
+        materials: PrincipledMaterial { baseColor: "tomato" }
+    }
+}
+```
+
+**WebEngine.**
+
+```qml
+WebEngineView {
+    anchors.fill: parent
+    onLoadingChanged: function (info) {
+        if (info.status === WebEngineView.LoadSucceededStatus)
+            runJavaScript("document.title", function (judul) { console.log(judul) })
+    }
+    Component.onCompleted: loadHtml("<title>Halo dari Chromium</title><p>uji</p>")
+}
+```
+
+Pada paket Ubuntu 24.04, mesinnya melaporkan diri sebagai Chrome/102 **\[uji\]**. Untuk menampilkan konten dari internet, pastikan versi Qt Anda masih menerima tambalan keamanan. Sandbox ini berjalan sebagai root sehingga perlu `--no-sandbox`; jangan meniru itu di aplikasi nyata.
+
+**Virtual Keyboard.** `InputPanel` gagal dimuat sampai paket QML `Qt.labs.folderlistmodel` dipasang, sebuah dependensi ikutan yang tidak terlihat dari impor Anda **\[uji\]**. Uji aplikasi di mesin bersih sebelum rilis.
+
+**Wayland Compositor (belum berhasil diuji).** Diperlukan hanya bila Anda membuat komposer sendiri. Di layar virtual tanpa GPU, komposer berhenti dengan pesan bahwa ekstensi `EGL_WL_bind_wayland_display` tidak ada **\[uji\]**, jadi kode berikut perlu Anda jalankan di mesin nyata:
+
+```qml
+import QtQuick
+import QtQuick.Window
+import QtWayland.Compositor
+import QtWayland.Compositor.XdgShell
+
+WaylandCompositor {
+    socketName: "lab147-wl"
+    WaylandOutput {
+        sizeFollowsWindow: true
+        window: Window {
+            width: 400; height: 300; visible: true
+            Repeater {
+                model: daftar
+                delegate: ShellSurfaceItem { shellSurface: model.permukaan }
+            }
+        }
+    }
+    XdgShell {
+        onToplevelCreated: function (toplevel, xdgSurface) {
+            daftar.append({ permukaan: xdgSurface })
+        }
+    }
+    ListModel { id: daftar }
+}
+```
+
+Sebagai klien, aplikasi Qt membutuhkan paket `qt6-wayland`; tanpanya muncul «Could not find the Qt platform plugin wayland» **\[uji\]**.
+
+### 14.7.9 Qt for Python
+
+```python
+import sys
+from pathlib import Path
+from PySide6.QtCore import QObject, Property, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine, QmlElement
+
+QML_IMPORT_NAME = "Lab147"
+QML_IMPORT_MAJOR_VERSION = 1
+
+@QmlElement
+class Penghitung(QObject):
+    nilaiBerubah = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._nilai = 0
+
+    @Property(int, notify=nilaiBerubah)
+    def nilai(self):
+        return self._nilai
+
+    @Slot()
+    def naik(self):
+        self._nilai += 1
+        self.nilaiBerubah.emit()
+
+app = QGuiApplication(sys.argv)
+engine = QQmlApplicationEngine()
+engine.load(Path(__file__).with_name("Main.qml"))
+sys.exit(app.exec() if engine.rootObjects() else 1)
+```
+
+```qml
+import QtQuick
+import Lab147
+
+Item {
+    Penghitung { id: p; onNilaiBerubah: console.log("QML melihat nilai:", nilai) }
+    Timer { interval: 100; running: true; onTriggered: { p.naik(); p.naik(); Qt.quit() } }
+}
+```
+
+QML melihat nilai 1 lalu 2 dengan PySide6 6.12.1 **\[uji\]**. Di Ubuntu, menampilkan jendela lewat X11 juga membutuhkan paket sistem `libxcb-cursor0` **\[uji\]**.
+
+### 14.7.10 Studi kasus: peta modul Quickshell (TAMBAHAN)
+
+Dari `CMakeLists.txt` Quickshell pada commit 9b0f339 (21 Oktober 2026) **\[uji\]**:
+
+| Kelompok | Modul Qt |
+| --- | --- |
+| Inti | Gui, Qml, Quick, QuickControls2, Widgets, ShaderTools |
+| API privat | QuickPrivate, WaylandClientPrivate |
+| Sesuai fitur yang dinyalakan | WaylandClient, DBus, Network, Test |
+
+Tiga pelajaran:
+
+- Sebuah shell Wayland adalah **klien**, sehingga memakai Wayland Client, bukan Wayland Compositor.
+- API privat terikat pada versi Qt tertentu. Setelah Qt ditingkatkan, proyek seperti ini perlu dibangun ulang dan bisa rusak.
+- Tidak satu pun modul dari daftar khusus GPL pada 14.7.2 muncul di situ. Proyeknya menyertakan berkas lisensi LGPLv3 dan GPL.
+
+### 14.7.11 Peta keputusan akhir Fase 14 (TAMBAHAN)
+
+```text
+ada kebutuhan baru
+ |
+ |- bisa dengan Qt Quick / Controls yang sudah ada?  -> pakai itu
+ |- cukup tipe atau item kustom?                     -> peta 14.1.9 dan 14.2.7
+ |- ada modul Qt resmi?
+ |     ada di versi dan distro sasaran?  (periksa_modul.sh)
+ |     lisensinya cocok?                 (halaman modul, cek_lisensi.py)
+ |     bobotnya sepadan?                 (14.7.3, muat dengan Loader)
+ |     ya semua -> bungkus di komponen atau kelas milik Anda
+ |- tidak ada atau tidak lolos
+       pustaka lain di balik tipe C++ (Fase 10), atau
+       proses terpisah lewat IPC (14.7.7), atau
+       tunda fiturnya
+```
+
+Di proyek orang lain, gabungkan dengan tangga invasivitas pada 14.6.4: perluas yang sudah ada sebelum menambah dependensi baru.
+
+### Terminologi esensial
+
+| Istilah | Arti singkat |
+| --- | --- |
+| Dependensi ikutan | Paket yang dibutuhkan oleh dependensi Anda, bukan diimpor langsung |
+| PSS | Ukuran memori yang membagi rata halaman bersama antarproses |
+| API privat | Bagian internal Qt tanpa jaminan kompatibilitas |
+| IPC | Komunikasi antarproses |
+| Komposer | Server Wayland yang menyusun jendela klien ke layar |
+
+### Latihan 15 menit (dari kurikulum)
+
+Pilih satu modul dari tabel 14.7.4, buat contoh minimal satu halaman, lalu tulis catatan: apa yang dibutuhkan, batasannya, dan kapan Anda memilih tidak memakainya.
+
+Selesai bila: contohnya jalan dengan satu perintah, kartu modul terisi, dan ada satu kalimat «jangan pakai bila». Contoh jawaban: Qt Positioning. Jalankan `qml posisi.qml` dengan `jalur.nmea` di folder yang sama, lalu isi kartu seperti di 14.7.1.
+
+### Cek pemahaman, dengan jawaban
+
+1. **Apa lima langkah sebelum bergantung pada modul Qt yang belum dikenal?** Baca ikhtisar, kenali tipe QML dan kelas C++, buat contoh minimal, periksa batasan (lisensi, platform, bobot), baru integrasikan.
+2. **Mengapa `ldd` saja tidak cukup untuk memeriksa lisensi aplikasi QML?** Plugin QML dimuat saat jalan, dan tautan C++ yang tidak dipakai dibuang linker.
+3. **Sensor berstatus aktif dan angkanya mengalir. Sudah pasti dari perangkat keras?** Belum; periksa `identifier`, bisa jadi plugin dummy.
+4. **Bagaimana menunda biaya modul berat?** Taruh impornya di berkas terpisah dan muat dengan `Loader`, atau pindahkan ke proses lain.
+
+### Penutup Fase 14
+
+Anda sudah melewati tipe kustom (14.1), item dan scene graph (14.2), plugin (14.3), pustaka UI (14.4), membaca source Qt (14.5), menambah fitur di proyek asing (14.6), dan memilih modul (14.7). Langkah berikut yang tersedia di Kurikulum Edisi Revisi adalah Jalur Pendalaman JavaScript dalam QML (J0–J19). Saya tidak melanjutkannya sebelum Anda mengonfirmasi.
+
+### Catatan versi
+
+| Hal | Catatan |
+| --- | --- |
+| Qt Charts | Usang sejak 6.10 |
+| Qt Graphs, Qt Location | Tidak ada di instalasi Qt 6.4.2 yang diuji; ada paketnya di Arch |
+| Multimedia | Backend bawaan berbeda antar-versi dan distro |
+| WebEngine | Versi Chromium mengikuti versi Qt |
+| Remote Objects | Di 6.4.2 perlu `CMAKE_INCLUDE_CURRENT_DIR` |
+
+### Referensi utama modul
+
+- [Qt Licensing](https://doc.qt.io/qt-6/licensing.html)
+- [Kewajiban LGPL dan GPL](https://www.qt.io/development/open-source-lgpl-obligations)
+- [Qt Charts](https://doc.qt.io/qt-6.12/qtcharts-index.html)
+- [Plugin peta OSM](https://doc.qt.io/qt-6/location-plugin-osm.html)
+- [Lisensi Qt WebEngine](https://doc.qt.io/qt-6/qtwebengine-licensing.html)
+- [Grup paket qt6 di Arch](https://archlinux.org/groups/x86_64/qt6/)
+
+**Status:** Modul 14.7 selesai, sehingga Fase 14 selesai.
 
 > - **[⬆️ Ke Atas](#)**
 > - **[⬅️ Sebelumnya][sebelumnya]**
